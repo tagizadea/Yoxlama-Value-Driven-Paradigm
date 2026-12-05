@@ -182,6 +182,7 @@ fn main = () {
 │   ├── 07_dynamic_tier2_tier3.yvpl        # Runtime shape extension/tombstones & function patching
 │   ├── 08_stdlib_containers.yvpl          # All stdlib generic containers via #include <std.yvpl>
 │   ├── 09_stdlib_math_and_string.yvpl     # Stdlib math functions & dynamic String
+│   ├── 10_operator_overloading.yvpl       # C++-style operator overloading (String, Vector, Map, Vec2)
 │   └── errors/                            # Negative compile-time safety tests
 │       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
 │       ├── err_const_mut.yvpl             # Rejects mutating const values

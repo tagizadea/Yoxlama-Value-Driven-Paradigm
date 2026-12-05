@@ -319,6 +319,12 @@ struct SemaInfo {
     std::unordered_map<const MemberExpr*, bool> isDynObjMember;
     std::unordered_map<const ForInStmt*, std::vector<StmtPtr>> unrolledForIn;
 
+    // Operator overloading desugaring annotations
+    std::unordered_map<const DeclStmt*, FuncProtoPtr> declAssignOp;
+    std::unordered_map<const AssignExpr*, FuncProtoPtr> assignOp;
+    std::unordered_map<const BinaryExpr*, FuncProtoPtr> binaryOp;
+    std::unordered_map<const IndexExpr*, FuncProtoPtr> indexOp;
+
     // All concrete types/functions discovered during compilation (in emission order)
     std::vector<ObjectProtoPtr> allObjects;
     std::vector<ArrayProtoPtr> allArrays;

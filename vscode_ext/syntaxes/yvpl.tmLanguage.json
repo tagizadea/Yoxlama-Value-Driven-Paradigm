@@ -93,7 +93,7 @@
         },
         {
           "name": "keyword.operator.word.yvpl",
-          "match": "\\b(as|take)\\b"
+          "match": "\\b(as|take|operator)\\b"
         },
         {
           "name": "storage.modifier.yvpl",

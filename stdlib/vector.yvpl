@@ -68,6 +68,14 @@ const func Vector = (in T) {
 
         const func clear = (inout self) {
             self.len = 0;
+        },
+
+        const func operator[] = (in self, int idx) {
+            return self.get(idx);
+        },
+
+        const func operator[]= = (inout self, int idx, T val) {
+            self.set(idx, take val);
         }
     };
 };

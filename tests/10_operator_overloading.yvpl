@@ -1,0 +1,81 @@
+// Test 10: C++-Style Operator Overloading (String, Vector, HashMap, Map, and custom Vec2)
+#include <std.yvpl>
+
+object Vec2 = {
+    int x : 0,
+    int y : 0,
+
+    const func operator+ = (in self, in Vec2 other) {
+        return Vec2 { x: self.x + other.x, y: self.y + other.y };
+    },
+
+    const func operator- = (in self, in Vec2 other) {
+        return Vec2 { x: self.x - other.x, y: self.y - other.y };
+    },
+
+    const func operator== = (in self, in Vec2 other) {
+        return self.x == other.x && self.y == other.y;
+    },
+
+    const func operator+= = (inout self, in Vec2 other) {
+        self.x = self.x + other.x;
+        self.y = self.y + other.y;
+    }
+};
+
+fixed const object IntVec     = Vector(int);
+fixed const object IntHashMap = HashMap(int, int);
+fixed const object IntMap     = Map(int, int);
+
+func main = () {
+    // 1. String literal initialization, +=, +, ==, !=, [], []=
+    String s = "Hello";
+    s += " ";
+    s += "YVPL";
+    assert(s.equalsCstr("Hello YVPL"));
+    assert(s[0] == 'H');
+    s[0] = 'h';
+    assert(s.equalsCstr("hello YVPL"));
+
+    String a = "foo";
+    String b = "bar";
+    String c = a + b;
+    String expected = "foobar";
+    assert(c == expected);
+    assert(a != b);
+    c = "replaced";
+    assert(c.equalsCstr("replaced"));
+
+    // 2. Vector [] and []=
+    IntVec v;
+    v.push(10);
+    v.push(20);
+    assert(v[0] == 10 && v[1] == 20);
+    v[1] = 99;
+    assert(v[1] == 99);
+
+    // 3. HashMap & Map []= and []
+    IntHashMap hm;
+    hm[42] = 777;
+    assert(hm[42] == 777);
+
+    IntMap om;
+    om[10] = 100;
+    om[5]  = 50;
+    assert(om[10] == 100 && om[5] == 50);
+
+    // 4. Custom Vec2 operators
+    Vec2 p1 = { x: 3, y: 4 };
+    Vec2 p2 = { x: 1, y: 2 };
+    Vec2 sum = p1 + p2;
+    Vec2 diff = p1 - p2;
+    Vec2 expSum = { x: 4, y: 6 };
+    Vec2 expDiff = { x: 2, y: 2 };
+    assert(sum == expSum);
+    assert(diff == expDiff);
+    p1 += p2;
+    assert(p1 == expSum);
+
+    print("Test 10 (Operator Overloading) PASSED");
+    return 0;
+};

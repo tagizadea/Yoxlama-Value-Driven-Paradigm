@@ -41,7 +41,7 @@ private:
     void emitIndent();
     void emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc);
     void emitDeclStmt(const std::shared_ptr<DeclStmt>& decl, const FuncProtoPtr& curFunc);
-    void emitScopeCleanups(size_t fromDepth);
+    void emitScopeCleanups(size_t fromDepth, const std::string& skipVar = "");
     std::string emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc);
     std::string emitArgForParam(const ExprPtr& arg, const ResolvedParam& param, const FuncProtoPtr& curFunc);
     std::string emitObjectPtrCast(const std::string& ptrExpr, const ObjectProtoPtr& srcObj, const ObjectProtoPtr& dstObj, bool isConst);

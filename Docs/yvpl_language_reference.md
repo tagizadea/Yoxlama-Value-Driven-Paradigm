@@ -217,6 +217,20 @@ c.onReset = customReset;
 c.onReset();
 ```
 
+### 5.6 Operator Overloading (C++-Style)
+Objects can overload operators by defining zero-byte `const func operator<op>` fields:
+
+- **Assignment & Literal Init:** `operator=`, `operator+=`, `operator-=`, `operator*=`, `operator/=`
+- **Arithmetic & Comparison:** `operator+`, `operator-`, `operator*`, `operator/`, `operator%`, `operator==`, `operator!=`, `operator<`, `operator<=`, `operator>`, `operator>=`
+- **Indexing:** `operator[]` (read) and `operator[]=` (write)
+
+```c
+String s = "Hello";    // calls String.operator=(&s, "Hello")
+s += " YVPL";          // calls String.operator+=(&s, " YVPL")
+s[0] = 'h';            // calls String.operator[]=(&s, 0, 'h')
+char c = s[0];         // calls String.operator[](&s, 0)
+```
+
 ---
 
 ## 6. Arrays & Generic Containers

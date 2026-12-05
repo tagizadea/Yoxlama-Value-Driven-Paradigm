@@ -103,6 +103,14 @@ const func Map = (in K, in V) {
 
         const func clear = (inout self) {
             self.len = 0;
+        },
+
+        const func operator[] = (in self, K key) {
+            return self.get(key);
+        },
+
+        const func operator[]= = (inout self, K key, V val) {
+            self.put(key, take val);
         }
     };
 };

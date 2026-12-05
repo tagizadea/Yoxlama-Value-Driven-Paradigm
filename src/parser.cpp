@@ -738,6 +738,32 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
             } else if (check(TokenKind::Ident) && check(TokenKind::Ident, 1)) {
                 item.protoNames.push_back(advance().text);
                 item.name = advance().text;
+                if (item.name == "operator") {
+                    if (match(TokenKind::LBracket)) {
+                        expect(TokenKind::RBracket, "expected ']' in operator[]");
+                        if (check(TokenKind::Assign) && (check(TokenKind::Assign, 1) || check(TokenKind::Colon, 1))) {
+                            advance();
+                            item.name = "__op_index_set";
+                        } else {
+                            item.name = "__op_index";
+                        }
+                    } else if (match(TokenKind::Assign)) item.name = "__op_assign";
+                    else if (match(TokenKind::PlusAssign)) item.name = "__op_add_assign";
+                    else if (match(TokenKind::MinusAssign)) item.name = "__op_sub_assign";
+                    else if (match(TokenKind::StarAssign)) item.name = "__op_mul_assign";
+                    else if (match(TokenKind::SlashAssign)) item.name = "__op_div_assign";
+                    else if (match(TokenKind::Plus)) item.name = "__op_add";
+                    else if (match(TokenKind::Minus)) item.name = "__op_sub";
+                    else if (match(TokenKind::Star)) item.name = "__op_mul";
+                    else if (match(TokenKind::Slash)) item.name = "__op_div";
+                    else if (match(TokenKind::Percent)) item.name = "__op_mod";
+                    else if (match(TokenKind::Eq)) item.name = "__op_eq";
+                    else if (match(TokenKind::Neq)) item.name = "__op_neq";
+                    else if (match(TokenKind::Lt)) item.name = "__op_lt";
+                    else if (match(TokenKind::Le)) item.name = "__op_le";
+                    else if (match(TokenKind::Gt)) item.name = "__op_gt";
+                    else if (match(TokenKind::Ge)) item.name = "__op_ge";
+                }
             } else {
                 item.name = expect(TokenKind::Ident, "expected field name in patch").text;
             }

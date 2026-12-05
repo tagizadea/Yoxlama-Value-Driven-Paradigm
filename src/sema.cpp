@@ -716,9 +716,18 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
         } else if (decl->init) {
             TypePtr initT = analyzeExpr(decl->init, curFunc);
             if (initT && !typesExactMatch(initT, protoType)) {
-                diag_.error(decl->init->loc, "implicit slicing or type mismatch: cannot initialize '" +
-                            protoType->displayName() + "' from '" + initT->displayName() +
-                            "' (use explicit 'as " + baseObj->name + "' if projection is intended)");
+                // Check for C++-style operator= (`__op_assign`)
+                const auto* opField = baseObj->findField("__op_assign");
+                if (opField && opField->type && opField->type->isFunc() && opField->type->fn &&
+                    opField->type->fn->params.size() == 2 &&
+                    typesExactMatch(initT, opField->type->fn->params[1].type)) {
+                    analyzeFuncBody(opField->type->fn);
+                    info_.declAssignOp[decl.get()] = opField->type->fn;
+                } else {
+                    diag_.error(decl->init->loc, "implicit slicing or type mismatch: cannot initialize '" +
+                                protoType->displayName() + "' from '" + initT->displayName() +
+                                "' (use explicit 'as " + baseObj->name + "' if projection is intended)");
+                }
             }
             if (decl->isFixed) {
                 EvalContext ctx;
@@ -1149,6 +1158,33 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
             auto be = std::static_pointer_cast<BinaryExpr>(expr);
             TypePtr lt = analyzeExpr(be->lhs, curFunc);
             TypePtr rt = analyzeExpr(be->rhs, curFunc);
+            if (lt && lt->isObject() && lt->obj) {
+                std::string opName;
+                switch (be->op) {
+                    case BinaryOp::Add: opName = "__op_add"; break;
+                    case BinaryOp::Sub: opName = "__op_sub"; break;
+                    case BinaryOp::Mul: opName = "__op_mul"; break;
+                    case BinaryOp::Div: opName = "__op_div"; break;
+                    case BinaryOp::Mod: opName = "__op_mod"; break;
+                    case BinaryOp::Eq:  opName = "__op_eq"; break;
+                    case BinaryOp::Neq: opName = "__op_neq"; break;
+                    case BinaryOp::Lt:  opName = "__op_lt"; break;
+                    case BinaryOp::Le:  opName = "__op_le"; break;
+                    case BinaryOp::Gt:  opName = "__op_gt"; break;
+                    case BinaryOp::Ge:  opName = "__op_ge"; break;
+                    default: break;
+                }
+                if (!opName.empty()) {
+                    if (const auto* opf = lt->obj->findField(opName)) {
+                        if (opf->type && opf->type->isFunc() && opf->type->fn) {
+                            analyzeFuncBody(opf->type->fn);
+                            info_.binaryOp[be.get()] = opf->type->fn;
+                            result = opf->type->fn->returnType ? opf->type->fn->returnType : Type::makeScalar(ScalarKind::Void);
+                            break;
+                        }
+                    }
+                }
+            }
             switch (be->op) {
                 case BinaryOp::Eq: case BinaryOp::Neq:
                 case BinaryOp::Lt: case BinaryOp::Le:
@@ -1270,10 +1306,51 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 break;
             }
 
-            TypePtr rt = analyzeExpr(ae->value, curFunc);
-            if (lt && rt && lt->isObject() && rt->isObject() && !typesExactMatch(lt, rt)) {
-                diag_.error(ae->loc, "implicit slicing forbidden: cannot assign '" + rt->displayName() + "' to '" + lt->displayName() + "'");
+            // Check for `obj[idx] = val` via `operator[]=` (`__op_index_set`)
+            if (ae->op == AssignOp::Assign && ae->target && ae->target->kind == Expr::Kind::Index) {
+                auto ie = std::static_pointer_cast<IndexExpr>(ae->target);
+                auto objIt = info_.exprTypes.find(ie->object.get());
+                if (objIt != info_.exprTypes.end() && objIt->second && objIt->second->isObject() && objIt->second->obj) {
+                    if (const auto* opf = objIt->second->obj->findField("__op_index_set")) {
+                        if (opf->type && opf->type->isFunc() && opf->type->fn) {
+                            analyzeExpr(ae->value, curFunc);
+                            analyzeFuncBody(opf->type->fn);
+                            info_.assignOp[ae.get()] = opf->type->fn;
+                            result = opf->type->fn->returnType ? opf->type->fn->returnType : Type::makeScalar(ScalarKind::Void);
+                            break;
+                        }
+                    }
+                }
             }
+
+            // Check for object operator= / operator+= / operator-= / operator*= / operator/=
+            if (lt && lt->isObject() && lt->obj) {
+                TypePtr rt = analyzeExpr(ae->value, curFunc);
+                std::string opName;
+                if (ae->op == AssignOp::Assign && rt && !typesExactMatch(lt, rt)) opName = "__op_assign";
+                else if (ae->op == AssignOp::AddAssign) opName = "__op_add_assign";
+                else if (ae->op == AssignOp::SubAssign) opName = "__op_sub_assign";
+                else if (ae->op == AssignOp::MulAssign) opName = "__op_mul_assign";
+                else if (ae->op == AssignOp::DivAssign) opName = "__op_div_assign";
+
+                if (!opName.empty()) {
+                    if (const auto* opf = lt->obj->findField(opName)) {
+                        if (opf->type && opf->type->isFunc() && opf->type->fn) {
+                            analyzeFuncBody(opf->type->fn);
+                            info_.assignOp[ae.get()] = opf->type->fn;
+                            result = opf->type->fn->returnType ? opf->type->fn->returnType : lt;
+                            break;
+                        }
+                    }
+                }
+                if (rt && rt->isObject() && !typesExactMatch(lt, rt)) {
+                    diag_.error(ae->loc, "implicit slicing forbidden: cannot assign '" + rt->displayName() + "' to '" + lt->displayName() + "'");
+                }
+                result = lt;
+                break;
+            }
+
+            TypePtr rt = analyzeExpr(ae->value, curFunc);
             result = lt;
             break;
         }
@@ -1309,6 +1386,17 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
             analyzeExpr(ie->index, curFunc);
             if (objT && objT->isArray() && objT->arr) {
                 result = objT->arr->elemType;
+            } else if (objT && objT->isObject() && objT->obj) {
+                if (const auto* opf = objT->obj->findField("__op_index")) {
+                    if (opf->type && opf->type->isFunc() && opf->type->fn) {
+                        analyzeFuncBody(opf->type->fn);
+                        info_.indexOp[ie.get()] = opf->type->fn;
+                        result = opf->type->fn->returnType ? opf->type->fn->returnType : Type::makeScalar(ScalarKind::Int);
+                        break;
+                    }
+                }
+                diag_.error(ie->loc, "object '" + objT->obj->name + "' does not define 'operator[]'");
+                result = Type::makeScalar(ScalarKind::Int);
             } else {
                 diag_.error(ie->loc, "indexing on non-array type '" + (objT ? objT->displayName() : "?") + "'");
                 result = Type::makeScalar(ScalarKind::Int);
@@ -1455,11 +1543,22 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
             if (!pe->baseProtos.empty()) {
                 auto* sym = lookupVar(pe->baseProtos[0]);
                 if (sym && sym->type && sym->type->isObject()) {
-                    auto derived = applyObjectPatch(sym->type->obj, pe, sym->name + "_patch", false);
+                    bool hasStructural = false;
+                    for (const auto& item : pe->items) {
+                        if (item.kind == PatchItem::Kind::Remove || !item.protoNames.empty()) {
+                            hasStructural = true;
+                            break;
+                        }
+                    }
                     for (const auto& item : pe->items) {
                         if (item.value) analyzeExpr(item.value, curFunc);
                     }
-                    result = Type::makeObject(registerObject(derived));
+                    if (!hasStructural) {
+                        result = sym->type;
+                    } else {
+                        auto derived = applyObjectPatch(sym->type->obj, pe, sym->name + "_patch", false);
+                        result = Type::makeObject(registerObject(derived));
+                    }
                     break;
                 }
             }

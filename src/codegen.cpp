@@ -121,11 +121,12 @@ void CCodeGen::pushLocalScope() {
     localScopes_.emplace_back();
 }
 
-void CCodeGen::emitScopeCleanups(size_t fromDepth) {
+void CCodeGen::emitScopeCleanups(size_t fromDepth, const std::string& skipVar) {
     for (size_t d = localScopes_.size(); d > fromDepth; --d) {
         const auto& scope = localScopes_[d - 1];
         for (auto it = scope.rbegin(); it != scope.rend(); ++it) {
             if (!it->needsCleanup || it->isPointer) continue;
+            if (!skipVar.empty() && it->name == skipVar) continue;
             emitIndent();
             if (it->type->isArray() && it->type->arr && !it->type->arr->hasStaticLen) {
                 out_ << "yvpl_array_free(&" << it->name << ");\n";
@@ -406,13 +407,22 @@ void CCodeGen::emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc) {
         case Stmt::Kind::Return: {
             auto rs = std::static_pointer_cast<ReturnStmt>(stmt);
             if (rs->value) {
+                std::string skipVar;
+                if (rs->value->kind == Expr::Kind::Ident) {
+                    skipVar = std::static_pointer_cast<IdentExpr>(rs->value)->name;
+                } else if (rs->value->kind == Expr::Kind::Take) {
+                    auto te = std::static_pointer_cast<TakeExpr>(rs->value);
+                    if (te->operand && te->operand->kind == Expr::Kind::Ident) {
+                        skipVar = std::static_pointer_cast<IdentExpr>(te->operand)->name;
+                    }
+                }
                 std::string retC = curFunc->returnType ? cTypeName(curFunc->returnType) : "int32_t";
                 emitIndent();
                 out_ << "{\n";
                 ++indent_;
                 emitIndent();
                 out_ << retC << " _yvpl_ret = " << emitExpr(rs->value, curFunc) << ";\n";
-                emitScopeCleanups(0);
+                emitScopeCleanups(0, skipVar);
                 emitIndent();
                 out_ << "return _yvpl_ret;\n";
                 --indent_;
@@ -596,6 +606,12 @@ void CCodeGen::emitDeclStmt(const std::shared_ptr<DeclStmt>& decl, const FuncPro
         out_ << cTypeName(sym.type) << " " << sym.cName << " = ";
         if (sym.constVal.isType()) {
             out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+        } else if (sema_.declAssignOp.count(decl.get())) {
+            auto opFn = sema_.declAssignOp.at(decl.get());
+            out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+            emitIndent();
+            out_ << opFn->cName << "(&" << sym.cName << ", "
+                 << emitArgForParam(decl->init, opFn->params[1], curFunc) << ");\n";
         } else if (decl->init && decl->init->kind == Expr::Kind::Patch) {
             out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
             auto pe = std::static_pointer_cast<PatchExpr>(decl->init);
@@ -758,6 +774,12 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
         }
         case Expr::Kind::Binary: {
             auto be = std::static_pointer_cast<BinaryExpr>(expr);
+            auto opIt = sema_.binaryOp.find(be.get());
+            if (opIt != sema_.binaryOp.end()) {
+                auto fn = opIt->second;
+                return fn->cName + "(" + emitArgForParam(be->lhs, fn->params[0], curFunc) + ", " +
+                       emitArgForParam(be->rhs, fn->params[1], curFunc) + ")";
+            }
             const char* op = "+";
             switch (be->op) {
                 case BinaryOp::Add: op = "+"; break;
@@ -825,6 +847,19 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
         }
         case Expr::Kind::Assign: {
             auto ae = std::static_pointer_cast<AssignExpr>(expr);
+            // Operator overloading: `s = "hi"`, `s += "!"`, `v[i] = x`
+            auto opIt = sema_.assignOp.find(ae.get());
+            if (opIt != sema_.assignOp.end()) {
+                auto fn = opIt->second;
+                if (ae->target->kind == Expr::Kind::Index && fn->params.size() == 3) {
+                    auto ie = std::static_pointer_cast<IndexExpr>(ae->target);
+                    return fn->cName + "(" + emitArgForParam(ie->object, fn->params[0], curFunc) + ", " +
+                           emitArgForParam(ie->index, fn->params[1], curFunc) + ", " +
+                           emitArgForParam(ae->value, fn->params[2], curFunc) + ")";
+                }
+                return fn->cName + "(" + emitArgForParam(ae->target, fn->params[0], curFunc) + ", " +
+                       emitArgForParam(ae->value, fn->params[1], curFunc) + ")";
+            }
             // Dynamic object structural patch: `p = Pos { int z : 10 };` or `p = Pos { -y };`
             if (sema_.isDynObjPatch.count(ae.get())) {
                 std::string target = emitExpr(ae->target, curFunc);
@@ -921,6 +956,12 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
         }
         case Expr::Kind::Index: {
             auto ie = std::static_pointer_cast<IndexExpr>(expr);
+            auto opIt = sema_.indexOp.find(ie.get());
+            if (opIt != sema_.indexOp.end()) {
+                auto fn = opIt->second;
+                return fn->cName + "(" + emitArgForParam(ie->object, fn->params[0], curFunc) + ", " +
+                       emitArgForParam(ie->index, fn->params[1], curFunc) + ")";
+            }
             auto ot = sema_.exprTypes.find(ie->object.get());
             std::string obj = emitExpr(ie->object, curFunc);
             std::string idx = emitExpr(ie->index, curFunc);

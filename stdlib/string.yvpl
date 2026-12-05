@@ -124,5 +124,37 @@ const object String = {
 
     const func println = (in self) {
         __print_chars(self.data, self.len);
+    },
+
+    // C++-style operator overloads
+    const func operator= = (inout self, cstr s) {
+        self.setCstr(s);
+    },
+
+    const func operator+= = (inout self, cstr s) {
+        self.appendCstr(s);
+    },
+
+    const func operator+ = (in self, in String other) {
+        String res;
+        res.append(self);
+        res.append(other);
+        return res;
+    },
+
+    const func operator== = (in self, in String other) {
+        return self.equals(other);
+    },
+
+    const func operator!= = (in self, in String other) {
+        return !self.equals(other);
+    },
+
+    const func operator[] = (in self, int idx) {
+        return self.at(idx);
+    },
+
+    const func operator[]= = (inout self, int idx, char c) {
+        self.set(idx, c);
     }
 };
