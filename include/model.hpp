@@ -323,7 +323,6 @@ struct SemaInfo {
     std::unordered_map<const DeclStmt*, VarSymbol> declSymbols;
     std::unordered_map<const CallExpr*, FuncProtoPtr> resolvedCalls;
     std::unordered_map<const CallExpr*, bool> isMethodCall;
-    std::unordered_map<const CallExpr*, bool> isBuiltinCall;
     std::unordered_map<const CallExpr*, bool> isDynFuncCall;
     std::unordered_map<const AssignExpr*, bool> isDynObjPatch;
     std::unordered_map<const AssignExpr*, bool> isDynFuncAssign;
@@ -335,12 +334,6 @@ struct SemaInfo {
     std::unordered_map<const AssignExpr*, FuncProtoPtr> assignOp;
     std::unordered_map<const BinaryExpr*, FuncProtoPtr> binaryOp;
     std::unordered_map<const IndexExpr*, FuncProtoPtr> indexOp;
-
-    // Variadic print(...) resolved to stdlib/io.yvpl write(...) functions
-    std::unordered_map<const CallExpr*, std::vector<FuncProtoPtr>> printCallTargets;
-    std::unordered_map<const CallExpr*, FuncProtoPtr> printNewlineTarget;
-    std::unordered_map<const CallExpr*, FuncProtoPtr> printWriteStrTarget;
-    std::unordered_map<const CallExpr*, std::unordered_map<ScalarKind, FuncProtoPtr>> printScalarWriters;
 
     // All concrete types/functions discovered during compilation (in emission order)
     std::vector<ObjectProtoPtr> allObjects;

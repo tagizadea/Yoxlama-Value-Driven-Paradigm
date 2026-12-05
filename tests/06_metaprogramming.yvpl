@@ -31,6 +31,6 @@ func main = () {
     assert(p.y == 0);
     assert(p.z == 0);
 
-    print("Test 06 PASSED");
+    print(object { "Test 06 PASSED" });
     return 0;
 };

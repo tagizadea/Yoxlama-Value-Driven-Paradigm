@@ -59,6 +59,6 @@ func main = () {
     assert(nums.data[0] == 10);
     assert(nums.data[9] == 100);
 
-    print("Test 04 PASSED");
+    print(object { "Test 04 PASSED" });
     return 0;
 };

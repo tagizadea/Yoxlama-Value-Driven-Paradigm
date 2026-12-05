@@ -913,7 +913,7 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
             if (lt != sema_.exprTypes.end() && lt->second && lt->second->isArray() && lt->second->arr && !lt->second->arr->hasStaticLen) {
                 std::string dst = emitExpr(ae->target, curFunc);
                 std::string src = emitExpr(ae->value, curFunc);
-                if (ae->value->kind == Expr::Kind::Take) {
+                if (ae->value->kind == Expr::Kind::Take || ae->value->kind == Expr::Kind::Patch) {
                     return "yvpl_array_assign_move(&(" + dst + "), " + src + ")";
                 }
                 return "yvpl_array_assign_copy(&(" + dst + "), " + src + ")";
@@ -988,52 +988,6 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
         }
         case Expr::Kind::Call: {
             auto ce = std::static_pointer_cast<CallExpr>(expr);
-            // Variadic print(...) lowered directly to stdlib/io.yvpl `write(...)` + `println()`
-            // Supports scalars, objects with `writeSelf`, and automatic reflection over any user object's fields!
-            if (sema_.isBuiltinCall.count(ce.get())) {
-                auto tIt = sema_.printCallTargets.find(ce.get());
-                auto nlIt = sema_.printNewlineTarget.find(ce.get());
-                if (tIt != sema_.printCallTargets.end() && nlIt != sema_.printNewlineTarget.end()) {
-                    std::ostringstream ss;
-                    ss << "(";
-                    for (size_t i = 0; i < ce->args.size() && i < tIt->second.size(); ++i) {
-                        if (i > 0) ss << ", ";
-                        auto fn = tIt->second[i];
-                        auto atIt = sema_.exprTypes.find(ce->args[i].get());
-                        TypePtr at = (atIt != sema_.exprTypes.end()) ? atIt->second : nullptr;
-
-                        if (fn && at && at->isObject()) {
-                            // Object with `writeSelf(in self)` (e.g. String)
-                            ss << fn->cName << "(" << emitArgForParam(ce->args[i], fn->params[0], curFunc) << ")";
-                        } else if (!fn && at && at->isObject() && at->obj) {
-                            // Automatic object reflection printing: `{ field1: val1, field2: val2 }`
-                            auto wsIt = sema_.printWriteStrTarget.find(ce.get());
-                            auto swIt = sema_.printScalarWriters.find(ce.get());
-                            std::string wsC = (wsIt != sema_.printWriteStrTarget.end() && wsIt->second) ? wsIt->second->cName : "";
-                            std::string objExpr = emitExpr(ce->args[i], curFunc);
-                            ss << wsC << "(\"{ \")";
-                            bool firstF = true;
-                            for (const auto& f : at->obj->fields) {
-                                if (f.isStaticMethod) continue;
-                                if (!f.type || !f.type->isScalar()) continue;
-                                if (!firstF) ss << ", " << wsC << "(\", \")";
-                                ss << ", " << wsC << "(\"" << f.name << ": \")";
-                                if (swIt != sema_.printScalarWriters.end() && swIt->second.count(f.type->scalar)) {
-                                    ss << ", " << swIt->second.at(f.type->scalar)->cName << "((" << objExpr << ")." << f.name << ")";
-                                }
-                                firstF = false;
-                            }
-                            ss << ", " << wsC << "(\" }\")";
-                        } else if (fn) {
-                            ss << fn->cName << "(" << emitExpr(ce->args[i], curFunc) << ")";
-                        }
-                    }
-                    if (!ce->args.empty()) ss << ", ";
-                    ss << nlIt->second->cName << "())";
-                    return ss.str();
-                }
-            }
-
             auto fnIt = sema_.resolvedCalls.find(ce.get());
             if (fnIt == sema_.resolvedCalls.end()) return "0";
             auto fn = fnIt->second;
@@ -1102,9 +1056,22 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
             ss << ")";
             return ss.str();
         }
+        case Expr::Kind::Func: {
+            auto it = sema_.exprTypes.find(expr.get());
+            if (it != sema_.exprTypes.end() && it->second && it->second->isFunc() && it->second->fn) {
+                return it->second->fn->cName;
+            }
+            return "NULL";
+        }
         case Expr::Kind::Patch: {
             auto pe = std::static_pointer_cast<PatchExpr>(expr);
             auto it = sema_.exprTypes.find(expr.get());
+            if (it != sema_.exprTypes.end() && it->second && it->second->isArray() && it->second->arr) {
+                auto arr = it->second->arr;
+                std::string elemC = cTypeName(arr->elemType);
+                std::string lenC = arr->lenExpr ? emitExpr(arr->lenExpr, curFunc) : std::to_string(arr->staticLen);
+                return "yvpl_array_alloc(" + lenC + ", sizeof(" + elemC + "))";
+            }
             if (it != sema_.exprTypes.end() && it->second && it->second->isObject()) {
                 auto obj = it->second->obj;
                 std::ostringstream ss;

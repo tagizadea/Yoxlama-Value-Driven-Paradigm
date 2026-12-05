@@ -11,9 +11,9 @@ Attack CritAttack = (int mult : 2) {
     scale: total = total * mult;
 };
 
-Attack DebugAttack = {
+Attack DebugAttack = () {
     after  setup:  assert(total >= 0);
-    before finish: print("DebugAttack total: ", total);
+    before finish: print(object { "DebugAttack total: ", total });
 };
 
 Attack ArmoredAttack = (int armor : 3) {
@@ -35,6 +35,6 @@ func main = () {
     assert(ArmoredAttack(10, 4) == 6);
     assert(HeavyHit() == 50);
 
-    print("Test 03 PASSED");
+    print(object { "Test 03 PASSED" });
     return 0;
 };

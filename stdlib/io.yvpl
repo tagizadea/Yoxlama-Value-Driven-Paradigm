@@ -14,6 +14,37 @@ const func println = () {
     c { printf("\n"); fflush(stdout); }
 };
 
+// Print either a single scalar OR multiple values via temporary anonymous object:
+//   print("Hello");
+//   print(42);
+//   print(object { "HP = ", player.hp, ", alive = ", true });
+const func print = (in v) {
+    if (typeof(v) == scalar) {
+        write(v);
+    } else {
+        for (f in v.fields) {
+            write(v.[f.name]);
+        }
+    }
+    println();
+};
+
+// Print any object's fields via compile-time reflection:
+//   printObj(player); -> { x: 15, y: 20, hp: 100 }
+const func printObj = (object o) {
+    write("{ ");
+    bool first = true;
+    for (f in o.fields) {
+        if (!first) { write(", "); }
+        write(f.name);
+        write(": ");
+        write(o.[f.name]);
+        first = false;
+    }
+    write(" }");
+    println();
+};
+
 // Generic input function using compile-time type-value dispatch:
 //   int n = read(int);
 //   double d = read(double);

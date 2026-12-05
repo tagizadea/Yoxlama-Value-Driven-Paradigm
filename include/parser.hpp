@@ -27,7 +27,6 @@ private:
     bool isCompositionStart(size_t startIdx, size_t& afterParenIdx) const;
     bool isFuncExprStart() const;
     bool isCastExprStart() const;
-    bool isFuncSlotBlockStart() const;
     bool isSlotLabelAt(size_t idx) const;
 
     // Statements
@@ -60,7 +59,7 @@ private:
 
     // Compound constructs
     ExprPtr parsePatchExpr(std::vector<std::string> baseProtos);
-    ExprPtr parseFuncExpr(bool parseParams);
+    ExprPtr parseFuncExpr(bool parseParams, std::string baseProto = "");
     std::vector<ParamDecl> parseParamList();
     std::vector<FuncSlotItem> parseFuncSlots();
 

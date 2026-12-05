@@ -226,11 +226,12 @@ struct PatchExpr : Expr {
 };
 
 struct FuncExpr : Expr {
+    std::string baseProto; // e.g., "func", "Attack", "f", or empty for declaration shorthand
     bool hasParams = false;
     std::vector<ParamDecl> params;
     std::vector<FuncSlotItem> slots;
-    FuncExpr(SourceLoc l, bool hp, std::vector<ParamDecl> p, std::vector<FuncSlotItem> s)
-        : Expr(Kind::Func, std::move(l)), hasParams(hp), params(std::move(p)), slots(std::move(s)) {}
+    FuncExpr(SourceLoc l, bool hp, std::vector<ParamDecl> p, std::vector<FuncSlotItem> s, std::string bp = "")
+        : Expr(Kind::Func, std::move(l)), baseProto(std::move(bp)), hasParams(hp), params(std::move(p)), slots(std::move(s)) {}
 };
 
 struct StmtValueExpr : Expr {

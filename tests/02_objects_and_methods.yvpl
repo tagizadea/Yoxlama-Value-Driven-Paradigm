@@ -34,12 +34,12 @@ object Counter = {
 
     // Per-instance swappable behavior
     func onReset = (in self) {
-        body: print("Default reset: ", self.count);
+        body: print(object { "Default reset: ", self.count });
     }
 };
 
 func customReset = (in Counter+ self) {
-    print("Custom reset: ", self.count);
+    print(object { "Custom reset: ", self.count });
 };
 
 func main = () {
@@ -80,6 +80,6 @@ func main = () {
     assert(ok == true);
     assert(mask == -1);
 
-    print("Test 02 PASSED");
+    print(object { "Test 02 PASSED" });
     return 0;
 };

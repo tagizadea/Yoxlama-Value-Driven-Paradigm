@@ -39,7 +39,7 @@ fixed const CalculateDamage PiercingDebugDamage = (double pierce : 0.5) {
         base;
         finalDmg = finalDmg + (int)(target.armor * pierce);
     }
-    before finish: print(finalDmg);
+    before finish: print(object { finalDmg });
 };
 
 fn main = () {

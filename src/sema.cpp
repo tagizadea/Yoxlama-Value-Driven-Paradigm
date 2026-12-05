@@ -1008,6 +1008,52 @@ bool Sema::typesStrictEqual(const TypePtr& a, const TypePtr& b) const {
     }
 }
 
+static ExprPtr cloneExprShallow(const ExprPtr& e) {
+    if (!e) return nullptr;
+    switch (e->kind) {
+        case Expr::Kind::Call: {
+            auto c = std::static_pointer_cast<CallExpr>(e);
+            std::vector<ExprPtr> na;
+            for (const auto& a : c->args) na.push_back(cloneExprShallow(a));
+            return std::make_shared<CallExpr>(c->loc, cloneExprShallow(c->callee), std::move(na));
+        }
+        case Expr::Kind::Binary: {
+            auto b = std::static_pointer_cast<BinaryExpr>(e);
+            return std::make_shared<BinaryExpr>(b->loc, b->op, cloneExprShallow(b->lhs), cloneExprShallow(b->rhs));
+        }
+        case Expr::Kind::Unary: {
+            auto u = std::static_pointer_cast<UnaryExpr>(e);
+            return std::make_shared<UnaryExpr>(u->loc, u->op, cloneExprShallow(u->operand));
+        }
+        case Expr::Kind::Ternary: {
+            auto t = std::static_pointer_cast<TernaryExpr>(e);
+            return std::make_shared<TernaryExpr>(t->loc, cloneExprShallow(t->cond), cloneExprShallow(t->thenExpr), cloneExprShallow(t->elseExpr));
+        }
+        case Expr::Kind::Assign: {
+            auto a = std::static_pointer_cast<AssignExpr>(e);
+            return std::make_shared<AssignExpr>(a->loc, a->op, cloneExprShallow(a->target), cloneExprShallow(a->value));
+        }
+        case Expr::Kind::Member: {
+            auto m = std::static_pointer_cast<MemberExpr>(e);
+            return std::make_shared<MemberExpr>(m->loc, cloneExprShallow(m->object), m->member);
+        }
+        case Expr::Kind::Index: {
+            auto i = std::static_pointer_cast<IndexExpr>(e);
+            return std::make_shared<IndexExpr>(i->loc, cloneExprShallow(i->object), cloneExprShallow(i->index));
+        }
+        case Expr::Kind::Take: {
+            auto t = std::static_pointer_cast<TakeExpr>(e);
+            return std::make_shared<TakeExpr>(t->loc, cloneExprShallow(t->operand));
+        }
+        case Expr::Kind::Ident: {
+            auto id = std::static_pointer_cast<IdentExpr>(e);
+            return std::make_shared<IdentExpr>(id->loc, id->name);
+        }
+        default:
+            return e;
+    }
+}
+
 std::vector<StmtPtr> Sema::pruneCompileTimeBranches(const std::vector<StmtPtr>& stmts, EvalContext& ctx) {
     std::vector<StmtPtr> out;
     for (const auto& st : stmts) {
@@ -1023,7 +1069,8 @@ std::vector<StmtPtr> Sema::pruneCompileTimeBranches(const std::vector<StmtPtr>& 
                             auto sub = pruneCompileTimeBranches(std::static_pointer_cast<BlockStmt>(ifs->thenBranch)->stmts, ctx);
                             for (auto& s : sub) out.push_back(std::move(s));
                         } else {
-                            out.push_back(ifs->thenBranch);
+                            auto sub = pruneCompileTimeBranches({ifs->thenBranch}, ctx);
+                            for (auto& s : sub) out.push_back(std::move(s));
                         }
                     }
                 } else if (ifs->elseBranch) {
@@ -1031,14 +1078,35 @@ std::vector<StmtPtr> Sema::pruneCompileTimeBranches(const std::vector<StmtPtr>& 
                         auto sub = pruneCompileTimeBranches(std::static_pointer_cast<BlockStmt>(ifs->elseBranch)->stmts, ctx);
                         for (auto& s : sub) out.push_back(std::move(s));
                     } else {
-                        out.push_back(ifs->elseBranch);
+                        auto sub = pruneCompileTimeBranches({ifs->elseBranch}, ctx);
+                        for (auto& s : sub) out.push_back(std::move(s));
                     }
                 }
                 continue;
             }
+            out.push_back(std::make_shared<IfStmt>(ifs->loc, cloneExprShallow(ifs->cond),
+                ifs->thenBranch ? pruneCompileTimeBranches({ifs->thenBranch}, ctx)[0] : nullptr,
+                ifs->elseBranch ? pruneCompileTimeBranches({ifs->elseBranch}, ctx)[0] : nullptr));
+            continue;
         } else if (st->kind == Stmt::Kind::Block) {
             auto blk = std::static_pointer_cast<BlockStmt>(st);
             out.push_back(std::make_shared<BlockStmt>(blk->loc, pruneCompileTimeBranches(blk->stmts, ctx)));
+            continue;
+        } else if (st->kind == Stmt::Kind::ForIn) {
+            auto fi = std::static_pointer_cast<ForInStmt>(st);
+            out.push_back(std::make_shared<ForInStmt>(fi->loc, fi->varName, cloneExprShallow(fi->iterable), fi->body));
+            continue;
+        } else if (st->kind == Stmt::Kind::Expr) {
+            auto es = std::static_pointer_cast<ExprStmt>(st);
+            out.push_back(std::make_shared<ExprStmt>(es->loc, cloneExprShallow(es->expr)));
+            continue;
+        } else if (st->kind == Stmt::Kind::Return) {
+            auto rs = std::static_pointer_cast<ReturnStmt>(st);
+            out.push_back(std::make_shared<ReturnStmt>(rs->loc, cloneExprShallow(rs->value)));
+            continue;
+        } else if (st->kind == Stmt::Kind::Decl) {
+            auto ds = std::static_pointer_cast<DeclStmt>(st);
+            out.push_back(std::make_shared<DeclStmt>(ds->loc, ds->isConst, ds->isFixed, ds->protoNames, ds->name, cloneExprShallow(ds->init)));
             continue;
         }
         out.push_back(st);
@@ -1060,17 +1128,25 @@ FuncProtoPtr Sema::specializeGenericFunc(const FuncProtoPtr& genFn, const std::v
         const auto& p = genFn->params[i];
         const auto& at = argTypes[i];
         if (p.type && p.type->kind == Type::Kind::Meta) {
-            if (i < args.size() && args[i]) {
+            bool isMetaTypeArg = false;
+            if (i < args.size() && args[i] && args[i]->kind == Expr::Kind::Ident) {
                 EvalContext probe;
                 ConstVal av = evalExprConst(args[i], probe);
-                if (!av.isKnown() || probe.aborted) {
-                    diag_.error(loc, "generic parameter '" + p.name + "' requires a compile-time value");
-                    return genFn;
+                if (av.isType() && !probe.aborted) {
+                    isMetaTypeArg = true;
+                    metaVals[i] = av;
+                    std::string tname = av.asType()->displayName();
+                    cacheKey += ":" + tname;
+                    suffix += "_" + tname;
                 }
-                metaVals[i] = av;
-                std::string tname = av.isType() ? av.asType()->displayName() : "val";
-                cacheKey += ":" + tname;
-                suffix += "_" + tname;
+            }
+            if (!isMetaTypeArg) {
+                // Runtime value of any type (`in v` — scalar or structural)
+                concreteTypes[i] = at;
+                std::string tname = at ? at->displayName() : "val";
+                if (at && at->isObject() && at->obj) tname += "_" + std::to_string(at->obj->id);
+                cacheKey += ":val_" + tname;
+                suffix += "_" + (at ? at->displayName() : "val");
             }
         } else if (p.type && p.type->kind == Type::Kind::ConstraintScalar) {
             if (!at || !at->isScalar()) {
@@ -1089,6 +1165,15 @@ FuncProtoPtr Sema::specializeGenericFunc(const FuncProtoPtr& genFn, const std::v
             }
             concreteTypes[i] = at;
             cacheKey += ":" + at->displayName();
+            suffix += "_" + at->displayName();
+        } else if (p.type && p.type->kind == Type::Kind::RootObject) {
+            if (!at || !at->isObject()) {
+                diag_.error(i < args.size() && args[i] ? args[i]->loc : loc,
+                            "argument of type '" + (at ? at->displayName() : "?") + "' does not satisfy 'object' constraint");
+                return genFn;
+            }
+            concreteTypes[i] = at;
+            cacheKey += ":" + at->displayName() + "_" + std::to_string(at->obj->id);
             suffix += "_" + at->displayName();
         } else {
             concreteTypes[i] = p.type;
@@ -1109,7 +1194,7 @@ FuncProtoPtr Sema::specializeGenericFunc(const FuncProtoPtr& genFn, const std::v
 
     for (size_t i = 0; i < genFn->params.size(); ++i) {
         const auto& p = genFn->params[i];
-        if (p.type && p.type->kind == Type::Kind::Meta) {
+        if (p.type && p.type->kind == Type::Kind::Meta && metaVals[i].isKnown()) {
             ctx.frames.back()[p.name] = metaVals[i];
             spec->capturedEnv[p.name] = metaVals[i];
         } else {
@@ -1413,15 +1498,36 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 break;
             }
 
-            // Dynamic function reassignment: `activeFormula = PiercingDebugDamage;`
+            // Dynamic function reassignment:
+            //   `activeFormula = PiercingDebugDamage;`
+            //   `f = f () { scale: ...; };`          (clone & patch existing `f`)
+            //   `f = Attack () { scale: ...; };`     (clone & patch `Attack`)
+            //   `f = func (int dmg) { return ...; };` (replace with brand-new function)
             if (lt && lt->isDynFunc()) {
                 if (ae->value && ae->value->kind == Expr::Kind::Func) {
                     auto fexpr = std::static_pointer_cast<FuncExpr>(ae->value);
-                    auto patched = buildFuncProto(lt->dynBaseFunc, fexpr, lt->dynBaseFunc->name + "_dynpatch", nullptr);
+                    FuncProtoPtr patchBase = lt->dynBaseFunc;
+                    if (!fexpr->baseProto.empty()) {
+                        auto* bsym = lookupVar(fexpr->baseProto);
+                        if (bsym && bsym->type) {
+                            if (bsym->type->kind == Type::Kind::RootFunc) {
+                                patchBase = nullptr; // brand-new function from `func` root!
+                            } else if (bsym->type->isFunc()) {
+                                patchBase = bsym->type->fn;
+                            } else if (bsym->type->isDynFunc()) {
+                                patchBase = bsym->type->dynBaseFunc;
+                            }
+                        }
+                    }
+                    auto patched = buildFuncProto(patchBase, fexpr, lt->dynBaseFunc->name + "_dynpatch", nullptr);
                     analyzeFuncBody(patched);
-                    lt->dynFuncVariants.push_back(patched);
-                    info_.exprTypes[ae->value.get()] = Type::makeFunc(patched);
-                    info_.isDynFuncAssign[ae.get()] = true;
+                    if (!funcSignatureCompatible(lt->dynBaseFunc, patched)) {
+                        diag_.error(ae->loc, "function expression is not signature-compatible with '" + lt->dynBaseFunc->name + "'");
+                    } else {
+                        lt->dynFuncVariants.push_back(patched);
+                        info_.exprTypes[ae->value.get()] = Type::makeFunc(patched);
+                        info_.isDynFuncAssign[ae.get()] = true;
+                    }
                     result = lt;
                     break;
                 }
@@ -1552,53 +1658,12 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
         }
         case Expr::Kind::Call: {
             auto ce = std::static_pointer_cast<CallExpr>(expr);
-            // Variadic print(...) desugars directly to stdlib/io.yvpl `write(scalar v)` + `println()`
-            // Also supports printing Strings (via writeSelf) and arbitrary user objects (via field reflection!)
+            // Compiler semantic `typeof(expr)`
             if (ce->callee->kind == Expr::Kind::Ident) {
                 std::string cname = std::static_pointer_cast<IdentExpr>(ce->callee)->name;
                 if (cname == "typeof" && ce->args.size() == 1) {
                     TypePtr at = analyzeExpr(ce->args[0], curFunc);
                     result = at ? at : Type::makeRoot(Type::Kind::Meta);
-                    break;
-                }
-                if (cname == "print") {
-                    auto* nlSym = lookupVar("println");
-                    auto* writeSym = lookupVar("write");
-                    if (!nlSym || !nlSym->type || !nlSym->type->isFunc() ||
-                        !writeSym || !writeSym->type || !writeSym->type->isFunc()) {
-                        diag_.error(ce->loc, "'print' requires '#include <io.yvpl>'");
-                        result = Type::makeScalar(ScalarKind::Void);
-                        break;
-                    }
-                    auto writeGen = writeSym->type->fn;
-                    auto strWrite = specializeGenericFunc(writeGen, {}, {Type::makeScalar(ScalarKind::String)}, ce->loc);
-                    info_.printWriteStrTarget[ce.get()] = strWrite;
-                    for (ScalarKind sk : {ScalarKind::Int, ScalarKind::Long, ScalarKind::Double, ScalarKind::Bool, ScalarKind::Char, ScalarKind::String}) {
-                        info_.printScalarWriters[ce.get()][sk] = specializeGenericFunc(writeGen, {}, {Type::makeScalar(sk)}, ce->loc);
-                    }
-
-                    std::vector<FuncProtoPtr> targets;
-                    for (const auto& a : ce->args) {
-                        TypePtr at = analyzeExpr(a, curFunc);
-                        if (at && at->isObject() && at->obj) {
-                            if (const auto* ws = at->obj->findField("writeSelf")) {
-                                if (ws->type && ws->type->isFunc() && ws->type->fn) {
-                                    analyzeFuncBody(ws->type->fn);
-                                    targets.push_back(ws->type->fn);
-                                    continue;
-                                }
-                            }
-                            targets.push_back(nullptr); // object field reflection printing
-                            continue;
-                        }
-                        auto wf = specializeGenericFunc(writeGen, {a}, {at ? at : Type::makeScalar(ScalarKind::Int)}, a->loc);
-                        targets.push_back(wf);
-                    }
-                    analyzeFuncBody(nlSym->type->fn);
-                    info_.isBuiltinCall[ce.get()] = true;
-                    info_.printCallTargets[ce.get()] = std::move(targets);
-                    info_.printNewlineTarget[ce.get()] = nlSym->type->fn;
-                    result = Type::makeScalar(ScalarKind::Void);
                     break;
                 }
             }
@@ -1697,10 +1762,54 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
             result = targetFn->returnType ? targetFn->returnType : Type::makeScalar(ScalarKind::Void);
             break;
         }
+        case Expr::Kind::Func: {
+            auto fexpr = std::static_pointer_cast<FuncExpr>(expr);
+            FuncProtoPtr baseFn = nullptr;
+            if (!fexpr->baseProto.empty()) {
+                auto* bsym = lookupVar(fexpr->baseProto);
+                if (bsym && bsym->type) {
+                    if (bsym->type->isFunc()) baseFn = bsym->type->fn;
+                    else if (bsym->type->isDynFunc()) baseFn = bsym->type->dynBaseFunc;
+                }
+            }
+            auto fn = buildFuncProto(baseFn, fexpr, "lambda_" + std::to_string(nextFuncId_), nullptr);
+            analyzeFuncBody(fn);
+            result = Type::makeFunc(fn);
+            break;
+        }
         case Expr::Kind::Patch: {
             auto pe = std::static_pointer_cast<PatchExpr>(expr);
             if (!pe->baseProtos.empty()) {
+                if (pe->baseProtos[0] == "object") {
+                    // Temporary anonymous object literal: `object { a, b, c }` or `object { int x : 1 }`
+                    auto anon = std::make_shared<ObjectProto>();
+                    anon->name = "AnonObj_" + std::to_string(nextObjId_);
+                    for (const auto& item : pe->items) {
+                        if (item.kind == PatchItem::Kind::Field && item.value) {
+                            TypePtr ft = analyzeExpr(item.value, curFunc);
+                            FieldInfo fi;
+                            fi.name = item.name;
+                            fi.type = ft;
+                            fi.defaultExpr = item.value;
+                            anon->fields.push_back(std::move(fi));
+                        }
+                    }
+                    result = Type::makeObject(registerObject(anon));
+                    break;
+                }
+                if (pe->baseProtos[0] == "array") {
+                    // Fresh array expression: `array { type: int, len: 10 }`
+                    auto arr = buildArrayProto(nullptr, pe, "ArrExpr_" + std::to_string(nextArrId_), curFunc);
+                    result = Type::makeArray(arr);
+                    break;
+                }
                 auto* sym = lookupVar(pe->baseProtos[0]);
+                if (sym && sym->type && sym->type->isArray()) {
+                    // Array clone-and-patch expression: `buf { len: 10 }`
+                    auto arr = buildArrayProto(sym->type->arr, pe, sym->name + "_patch", curFunc);
+                    result = Type::makeArray(arr);
+                    break;
+                }
                 if (sym && sym->type && sym->type->isObject()) {
                     bool hasStructural = false;
                     for (const auto& item : pe->items) {
@@ -1914,8 +2023,19 @@ ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
             if (!l.isKnown() || !r.isKnown() || ctx.aborted) return none;
             ConstVal res;
             if (l.isType() && r.isType()) {
-                if (be->op == BinaryOp::Eq) { res.data = int64_t(typesStrictEqual(l.asType(), r.asType()) ? 1 : 0); return res; }
-                if (be->op == BinaryOp::Neq) { res.data = int64_t(typesStrictEqual(l.asType(), r.asType()) ? 0 : 1); return res; }
+                auto matchTypeOrCategory = [&](const TypePtr& a, const TypePtr& b) -> bool {
+                    if (typesStrictEqual(a, b)) return true;
+                    if (b->kind == Type::Kind::ConstraintScalar && a->isScalar()) return true;
+                    if (a->kind == Type::Kind::ConstraintScalar && b->isScalar()) return true;
+                    if (b->kind == Type::Kind::ConstraintStructural && a->isStructuralValue()) return true;
+                    if (a->kind == Type::Kind::ConstraintStructural && b->isStructuralValue()) return true;
+                    if (b->kind == Type::Kind::RootObject && a->isObject()) return true;
+                    if (a->kind == Type::Kind::RootObject && b->isObject()) return true;
+                    return false;
+                };
+                bool eq = matchTypeOrCategory(l.asType(), r.asType());
+                if (be->op == BinaryOp::Eq) { res.data = int64_t(eq ? 1 : 0); return res; }
+                if (be->op == BinaryOp::Neq) { res.data = int64_t(eq ? 0 : 1); return res; }
             }
             if (l.isInt() && r.isInt()) {
                 int64_t a = l.asInt(), b = r.asInt();
@@ -2071,15 +2191,6 @@ ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
                 ctx.aborted = true;
                 ctx.abortReason = "cannot determine compile-time type for 'typeof'";
                 return none;
-            }
-            // Check built-ins with side effects
-            if (ce->callee->kind == Expr::Kind::Ident) {
-                std::string cname = std::static_pointer_cast<IdentExpr>(ce->callee)->name;
-                if (cname == "readInput" || cname == "print") {
-                    ctx.aborted = true;
-                    ctx.abortReason = "call to impure runtime function '" + cname + "'";
-                    return none;
-                }
             }
             // Check `ResetFn.body.append(stmt { ... })`
             if (ce->callee->kind == Expr::Kind::Member) {

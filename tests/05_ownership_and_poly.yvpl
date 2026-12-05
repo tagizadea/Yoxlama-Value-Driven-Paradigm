@@ -54,6 +54,6 @@ func main = () {
     Pos projected = p3 as Pos;
     assert(sumXY(projected) == 14);
 
-    print("Test 05 PASSED");
+    print(object { "Test 05 PASSED" });
     return 0;
 };

@@ -76,6 +76,6 @@ func main = () {
     p1 += p2;
     assert(p1 == expSum);
 
-    print("Test 10 (Operator Overloading) PASSED");
+    print(object { "Test 10 (Operator Overloading) PASSED" });
     return 0;
 };

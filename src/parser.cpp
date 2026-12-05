@@ -163,58 +163,6 @@ bool Parser::isSlotLabelAt(size_t idx) const {
     return false;
 }
 
-bool Parser::isFuncSlotBlockStart() const {
-    if (!check(TokenKind::LBrace)) return false;
-    size_t i = pos_ + 1;
-    if (i >= tokens_.size() || tokens_[i].kind == TokenKind::RBrace) {
-        return false; // Empty `{}` parsed as PatchExpr (accepted by both object & func in sema)
-    }
-    if (tokens_[i].kind == TokenKind::KwBefore || tokens_[i].kind == TokenKind::KwAfter) {
-        return true;
-    }
-    if (tokens_[i].kind == TokenKind::Ident && i + 1 < tokens_.size() && tokens_[i + 1].kind == TokenKind::Colon) {
-        // Distinguish `slot: stmt;` or `slot: { ... }` from `field: expr, ...`
-        size_t j = i + 2;
-        if (j < tokens_.size()) {
-            TokenKind k = tokens_[j].kind;
-            if (k == TokenKind::KwReturn || k == TokenKind::KwIf || k == TokenKind::KwWhile ||
-                k == TokenKind::KwFor || k == TokenKind::KwBase || k == TokenKind::KwConst ||
-                k == TokenKind::KwFixed) {
-                return true;
-            }
-            if (k == TokenKind::Ident && j + 1 < tokens_.size() && tokens_[j + 1].kind == TokenKind::Ident) {
-                return true; // e.g. `setup: int total = dmg;`
-            }
-            // Scan to top-level comma, semicolon, or closing brace
-            int depth = 0;
-            bool startedWithBrace = (k == TokenKind::LBrace);
-            while (j < tokens_.size()) {
-                TokenKind tk = tokens_[j].kind;
-                if (tk == TokenKind::LBrace || tk == TokenKind::LParen || tk == TokenKind::LBracket) {
-                    ++depth;
-                } else if (tk == TokenKind::RBrace || tk == TokenKind::RParen || tk == TokenKind::RBracket) {
-                    if (depth == 0) break;
-                    --depth;
-                    if (depth == 0 && startedWithBrace) {
-                        // Look inside `{ ... }` for a semicolon!
-                        size_t inner = i + 3;
-                        while (inner < j) {
-                            if (tokens_[inner].kind == TokenKind::Semicolon) return true;
-                            ++inner;
-                        }
-                        return false;
-                    }
-                } else if (depth == 0) {
-                    if (tk == TokenKind::Semicolon) return true;
-                    if (tk == TokenKind::Comma) return false;
-                }
-                ++j;
-            }
-        }
-    }
-    return false;
-}
-
 Program Parser::parseProgram() {
     Program prog;
     while (!isAtEnd()) {
@@ -706,16 +654,19 @@ ExprPtr Parser::parsePrimary() {
         return inner;
     }
     if (check(TokenKind::LBrace)) {
-        if (isFuncSlotBlockStart()) {
-            return parseFuncExpr(false);
-        }
+        // Bare `{ ... }` is ALWAYS an object/array patch (functions always use `(...) { ... }`)
         return parsePatchExpr({});
     }
     if (match(TokenKind::Ident)) {
         std::string name = tok.text;
-        // Check for `Prototype { ... }` (e.g. `object { ... }` or `Pos { int z : 10 }`)
+        // Unified `<BaseValue> <Patch>`:
+        //   - `Base { ... }`      -> object or array clone-and-patch (`object { ... }`, `Pos { ... }`, `p { ... }`, `buf { ... }`)
+        //   - `Base (...) { ... }` -> function clone-and-patch (`func () { ... }`, `Attack () { ... }`, `f () { ... }`)
         if (check(TokenKind::LBrace)) {
             return parsePatchExpr({std::move(name)});
+        }
+        if (check(TokenKind::LParen) && isFuncExprStart()) {
+            return parseFuncExpr(true, std::move(name));
         }
         return std::make_shared<IdentExpr>(tok.loc, std::move(name));
     }
@@ -729,67 +680,86 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
     auto loc = expect(TokenKind::LBrace, "expected '{' for patch block").loc;
     std::vector<PatchItem> items;
 
+    int posIndex = 0;
+    bool isAnonObject = (baseProtos.size() == 1 && baseProtos[0] == "object");
+
     while (!isAtEnd() && !check(TokenKind::RBrace)) {
         PatchItem item;
         item.loc = peek().loc;
 
-        if (match(TokenKind::Minus)) {
+        // Field removal `-ident` only when followed by `,` or `}` (not `-a + 1` or positional `-a` in `object { -a }`)
+        if (!isAnonObject && check(TokenKind::Minus) && check(TokenKind::Ident, 1) &&
+            (check(TokenKind::Comma, 2) || check(TokenKind::RBrace, 2))) {
+            advance(); // '-'
             item.kind = PatchItem::Kind::Remove;
-            item.name = expect(TokenKind::Ident, "expected field name after '-'").text;
+            item.name = advance().text;
             items.push_back(std::move(item));
         } else {
             item.kind = PatchItem::Kind::Field;
-            while (check(TokenKind::KwConst) || check(TokenKind::KwFixed)) {
-                if (match(TokenKind::KwConst)) item.isConst = true;
-                if (match(TokenKind::KwFixed)) item.isFixed = true;
-            }
-
             size_t afterParen = 0;
-            if (isCompositionStart(pos_, afterParen)) {
-                advance(); // '('
-                item.protoNames.push_back(expect(TokenKind::Ident, "expected prototype name").text);
-                while (match(TokenKind::Comma)) {
-                    item.protoNames.push_back(expect(TokenKind::Ident, "expected prototype name").text);
-                }
-                expect(TokenKind::RParen, "expected ')'");
-                item.name = expect(TokenKind::Ident, "expected field name").text;
-            } else if (check(TokenKind::Ident) && check(TokenKind::Ident, 1)) {
-                item.protoNames.push_back(advance().text);
-                item.name = advance().text;
-                if (item.name == "operator") {
-                    if (match(TokenKind::LBracket)) {
-                        expect(TokenKind::RBracket, "expected ']' in operator[]");
-                        if (check(TokenKind::Assign) && (check(TokenKind::Assign, 1) || check(TokenKind::Colon, 1))) {
-                            advance();
-                            item.name = "__op_index_set";
-                        } else {
-                            item.name = "__op_index";
-                        }
-                    } else if (match(TokenKind::Assign)) item.name = "__op_assign";
-                    else if (match(TokenKind::PlusAssign)) item.name = "__op_add_assign";
-                    else if (match(TokenKind::MinusAssign)) item.name = "__op_sub_assign";
-                    else if (match(TokenKind::StarAssign)) item.name = "__op_mul_assign";
-                    else if (match(TokenKind::SlashAssign)) item.name = "__op_div_assign";
-                    else if (match(TokenKind::Plus)) item.name = "__op_add";
-                    else if (match(TokenKind::Minus)) item.name = "__op_sub";
-                    else if (match(TokenKind::Star)) item.name = "__op_mul";
-                    else if (match(TokenKind::Slash)) item.name = "__op_div";
-                    else if (match(TokenKind::Percent)) item.name = "__op_mod";
-                    else if (match(TokenKind::Eq)) item.name = "__op_eq";
-                    else if (match(TokenKind::Neq)) item.name = "__op_neq";
-                    else if (match(TokenKind::Lt)) item.name = "__op_lt";
-                    else if (match(TokenKind::Le)) item.name = "__op_le";
-                    else if (match(TokenKind::Gt)) item.name = "__op_gt";
-                    else if (match(TokenKind::Ge)) item.name = "__op_ge";
-                }
-            } else {
-                item.name = expect(TokenKind::Ident, "expected field name in patch").text;
-            }
+            bool isTypedOrMod = check(TokenKind::KwConst) || check(TokenKind::KwFixed) ||
+                                isCompositionStart(pos_, afterParen) ||
+                                (check(TokenKind::Ident) && check(TokenKind::Ident, 1));
+            bool isNamedOverride = check(TokenKind::Ident) &&
+                                   (check(TokenKind::Colon, 1) || check(TokenKind::Assign, 1));
 
-            if (match(TokenKind::Colon) || match(TokenKind::Assign)) {
+            if (isAnonObject && !isTypedOrMod && !isNamedOverride) {
+                // Positional field in temporary anonymous object: `object { a, b, c }`
+                item.name = "_" + std::to_string(posIndex++);
                 item.value = parseExpr();
+                items.push_back(std::move(item));
+            } else {
+                while (check(TokenKind::KwConst) || check(TokenKind::KwFixed)) {
+                    if (match(TokenKind::KwConst)) item.isConst = true;
+                    if (match(TokenKind::KwFixed)) item.isFixed = true;
+                }
+
+                if (isCompositionStart(pos_, afterParen)) {
+                    advance(); // '('
+                    item.protoNames.push_back(expect(TokenKind::Ident, "expected prototype name").text);
+                    while (match(TokenKind::Comma)) {
+                        item.protoNames.push_back(expect(TokenKind::Ident, "expected prototype name").text);
+                    }
+                    expect(TokenKind::RParen, "expected ')'");
+                    item.name = expect(TokenKind::Ident, "expected field name").text;
+                } else if (check(TokenKind::Ident) && check(TokenKind::Ident, 1)) {
+                    item.protoNames.push_back(advance().text);
+                    item.name = advance().text;
+                    if (item.name == "operator") {
+                        if (match(TokenKind::LBracket)) {
+                            expect(TokenKind::RBracket, "expected ']' in operator[]");
+                            if (check(TokenKind::Assign) && (check(TokenKind::Assign, 1) || check(TokenKind::Colon, 1))) {
+                                advance();
+                                item.name = "__op_index_set";
+                            } else {
+                                item.name = "__op_index";
+                            }
+                        } else if (match(TokenKind::Assign)) item.name = "__op_assign";
+                        else if (match(TokenKind::PlusAssign)) item.name = "__op_add_assign";
+                        else if (match(TokenKind::MinusAssign)) item.name = "__op_sub_assign";
+                        else if (match(TokenKind::StarAssign)) item.name = "__op_mul_assign";
+                        else if (match(TokenKind::SlashAssign)) item.name = "__op_div_assign";
+                        else if (match(TokenKind::Plus)) item.name = "__op_add";
+                        else if (match(TokenKind::Minus)) item.name = "__op_sub";
+                        else if (match(TokenKind::Star)) item.name = "__op_mul";
+                        else if (match(TokenKind::Slash)) item.name = "__op_div";
+                        else if (match(TokenKind::Percent)) item.name = "__op_mod";
+                        else if (match(TokenKind::Eq)) item.name = "__op_eq";
+                        else if (match(TokenKind::Neq)) item.name = "__op_neq";
+                        else if (match(TokenKind::Lt)) item.name = "__op_lt";
+                        else if (match(TokenKind::Le)) item.name = "__op_le";
+                        else if (match(TokenKind::Gt)) item.name = "__op_gt";
+                        else if (match(TokenKind::Ge)) item.name = "__op_ge";
+                    }
+                } else {
+                    item.name = expect(TokenKind::Ident, "expected field name in patch").text;
+                }
+
+                if (match(TokenKind::Colon) || match(TokenKind::Assign)) {
+                    item.value = parseExpr();
+                }
+                items.push_back(std::move(item));
             }
-            items.push_back(std::move(item));
         }
 
         if (!match(TokenKind::Comma)) {
@@ -880,14 +850,14 @@ std::vector<FuncSlotItem> Parser::parseFuncSlots() {
     return slots;
 }
 
-ExprPtr Parser::parseFuncExpr(bool parseParams) {
+ExprPtr Parser::parseFuncExpr(bool parseParams, std::string baseProto) {
     SourceLoc loc = peek().loc;
     std::vector<ParamDecl> params;
     if (parseParams) {
         params = parseParamList();
     }
     auto slots = parseFuncSlots();
-    return std::make_shared<FuncExpr>(loc, parseParams, std::move(params), std::move(slots));
+    return std::make_shared<FuncExpr>(loc, parseParams, std::move(params), std::move(slots), std::move(baseProto));
 }
 
 } // namespace yvpl

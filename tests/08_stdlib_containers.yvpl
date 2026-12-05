@@ -112,6 +112,6 @@ func main = () {
     opt.set(77);
     assert(opt.hasValue() && opt.get() == 77 && opt.valueOr(-1) == 77);
 
-    print("Test 08 (All Stdlib Containers) PASSED");
+    print(object { "Test 08 (All Stdlib Containers) PASSED" });
     return 0;
 };

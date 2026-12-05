@@ -305,12 +305,12 @@ Attack ArmoredAttack = (int armor : 3) {
 ```
 
 ### 7.3 Aspect Hooks (`before` / `after`)
-Inject statements before or after an existing slot without replacing it:
+Inject statements before or after an existing slot without replacing it (all function bodies and slot patches use `(...) { ... }`):
 
 ```c
-Attack DebugAttack = {
+Attack DebugAttack = () {
     after  setup:  assert(total >= 0);
-    before finish: print(total);
+    before finish: print(object { total });
 };
 ```
 
@@ -320,19 +320,24 @@ Clone a function while overriding only default parameter values:
 Attack HeavyHit = (int dmg : 50) {};
 ```
 
-### 7.5 Runtime Function Variables & Slot Patching (Tier 2/3)
-A function variable reassigned in a runtime branch automatically lowers to a stack-allocated function-pointer dispatch wrapper (with thunks for extra defaulted parameters):
+### 7.5 Unified `<BaseValue> <Patch>` & Runtime Function Patching (Tier 2/3)
+Reassignment (`=`) always performs a **full replacement**. To clone and patch an existing variable (object, function, or array), write `<BaseValue> <Patch>`:
 
 ```c
-Attack active;
-if (readInput() == 1) {
-    active = CritAttack;
-}
-// Or inline runtime slot patch:
-if (readInput() == 2) {
-    active = { scale: total = total * 3; };
-}
-int result = active(10);
+// Objects
+p = p { int z : 42 };                         // clone `p` and append `z`
+p = p { -y };                                 // clone `p` and tombstone `y`
+p = Pos { x: 0, y: 0 };                       // replace with fresh `Pos`
+
+// Functions
+Attack f;
+f = CritAttack;                               // replace with CritAttack
+f = f () { scale: total = total * 3; };       // clone `f` and override `scale`
+f = func (int dmg : 10) { return dmg + 1; };  // replace with brand-new function
+
+// Arrays
+buf = buf { len: 10 };                        // clone `buf`'s `type` with new `len`
+buf = array { type: int, len: 10 };           // replace with fresh array
 ```
 
 ---
@@ -421,7 +426,7 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 
 | Header | Exports |
 | :--- | :--- |
-| `<io.yvpl>` | Generic `write(scalar v)` (via `typeof(v)`), `println()`, variadic `print(...)` (scalars, `String`, and auto-reflected user `object`s), generic `read(in T)`, `readInput()`, `assert(cond)` |
+| `<io.yvpl>` | Generic `write(scalar v)` (via `typeof(v)`), `println()`, pure-YVPL `print(object args)` (`print(object { "HP=", hp })`), `printObj(object o)`, generic `read(in T)`, `readInput()`, `assert(cond)` |
 | `<math.yvpl>` | `PI`, `E`, generic `scalar` `abs`, `min`, `max`, `clamp`, plus `gcd`, `lcm`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `log` |
 | `<string.yvpl>` | `String` (`pushChar`, `popChar`, `appendCstr`, `append`, `setCstr`, `at`, `set`, `size`, `empty`, `clear`, `equals`, `equalsCstr`, `findChar`, `reverse`, `println`) |
 | `<pair.yvpl>` | `Pair(A, B)`, `Optional(T)` (`set`, `reset`, `hasValue`, `get`, `valueOr`) |

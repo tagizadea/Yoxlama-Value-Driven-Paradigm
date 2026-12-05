@@ -38,6 +38,6 @@ func main = () {
     s3.append(s2);
     assert(s3.equals(s2));
 
-    print("Test 09 (Math & String) PASSED");
+    print(object { "Test 09 (Math & String) PASSED" });
     return 0;
 };

@@ -15,24 +15,24 @@ func Attack = (int dmg : 10) {
 func main = () {
     int choice = readInput();
 
-    // Dynamic object extension + removal via Interned Shape Transition Graph & Tombstones
+    // Dynamic object extension + removal via unified `p = p { ... }`
     Pos p;
     assert(p.x == 5);
     assert(p.y == 6);
     if (choice == 1) {
-        p = Pos { int z : 42 };
+        p = p { int z : 42 };
         assert(p.x == 5);
         assert(p.y == 6);
         assert(p.z == 42);
-        p = Pos { -y };
+        p = p { -y };
         assert(p.x == 5);
         assert(p.z == 42);
     }
 
-    // Runtime function slot patching
+    // Runtime function slot patching (`f = f () { ... }`) vs full replacement (`f = func (...) { ... }`)
     Attack f;
     if (choice == 1) {
-        f = { scale: total = total * 3; };
+        f = f () { scale: total = total * 3; };
     }
     int res = f(10);
     if (choice == 1) {
@@ -41,6 +41,18 @@ func main = () {
         assert(res == 10);
     }
 
-    print("Test 07 PASSED (choice=", choice, ", res=", res, ")");
+    // Full replacement with a brand-new function from `func` root
+    f = func (int dmg : 10) { return dmg + 100; };
+    assert(f(10) == 110);
+
+    // Array clone-and-patch (`buf = buf { len: n }`) keeping `type: int`
+    int n = 4;
+    array buf = { type: int, len: n };
+    buf[0] = 7;
+    buf = buf { len: 8 };
+    buf[7] = 99;
+    assert(buf[7] == 99);
+
+    print(object { "Test 07 PASSED (choice=", choice, ", res=", res, ")" });
     return 0;
 };

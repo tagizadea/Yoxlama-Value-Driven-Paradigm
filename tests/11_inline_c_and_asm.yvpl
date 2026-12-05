@@ -20,6 +20,6 @@ func main = () {
     write(sum);
     println();
 
-    print("Test 11 (Inline C & ASM) PASSED");
+    print(object { "Test 11 (Inline C & ASM) PASSED" });
     return 0;
 };

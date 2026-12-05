@@ -28,15 +28,20 @@ func main = () {
     assert(clamp(15, 0, 10) == 10);
     assert(clamp(1.5, 0.0, 1.0) == 1.0);
 
-    // 3. Direct `print(String)` via `writeSelf`
+    // 3. String printing
     String greeting = "Hello from Value-Driven IO!";
-    print("String: ", greeting);
+    write("String: ");
+    greeting.println();
 
-    // 4. Automatic object printing via field reflection + `structural` constraint check!
+    // 4. Automatic object printing via pure-YVPL `printObj` + `structural` constraint check!
     Player p = { x: 15, y: 20, hp: 100 };
     assert(acceptStructural(p) == 1);
-    print("Player: ", p);
+    write("Player: ");
+    printObj(p);
 
-    print("Test 12 (Generic IO & Overloads) PASSED");
+    // 5. Single-scalar print AND multi-value `object { ... }` print!
+    print("Single scalar string print works!");
+    print(n);
+    print(object { "Test 12 (Generic IO & Overloads) PASSED: n=", n, ", d=", d });
     return 0;
 };
