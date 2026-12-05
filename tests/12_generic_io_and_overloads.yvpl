@@ -39,7 +39,18 @@ func main = () {
     write("Player: ");
     printObj(p);
 
-    // 5. Single-scalar print AND multi-value `object { ... }` print!
+    // 5. Multiple declarations (scalars, objects, for-init)
+    int ma, mb = 10, mc = 20;
+    assert(ma == 0 && mb == 10 && mc == 20);
+    Player p1, p2 = { x: 1, y: 2, hp: 50 };
+    assert(p1.hp == 100 && p2.hp == 50);
+    int loopSum = 0;
+    for (int i = 0, lim = 4; i < lim; ++i) {
+        loopSum = loopSum + i;
+    }
+    assert(loopSum == 6);
+
+    // 6. Single-scalar print AND multi-value `object { ... }` print!
     print("Single scalar string print works!");
     print(n);
     print(object { "Test 12 (Generic IO & Overloads) PASSED: n=", n, ", d=", d });

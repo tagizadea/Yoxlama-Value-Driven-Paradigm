@@ -259,10 +259,30 @@ StmtPtr Parser::parseDeclStmt(bool consumeSemicolon) {
     if (match(TokenKind::Assign)) {
         init = parseExpr();
     }
+    auto first = std::make_shared<DeclStmt>(loc, isConst, isFixed, protoNames, std::move(name), std::move(init));
+
+    if (!check(TokenKind::Comma)) {
+        if (consumeSemicolon) {
+            expect(TokenKind::Semicolon, "expected ';' after declaration");
+        }
+        return first;
+    }
+
+    std::vector<std::shared_ptr<DeclStmt>> decls;
+    decls.push_back(std::move(first));
+    while (match(TokenKind::Comma)) {
+        SourceLoc nloc = peek().loc;
+        std::string nname = expect(TokenKind::Ident, "expected variable name after ','").text;
+        ExprPtr ninit = nullptr;
+        if (match(TokenKind::Assign)) {
+            ninit = parseExpr();
+        }
+        decls.push_back(std::make_shared<DeclStmt>(nloc, isConst, isFixed, protoNames, std::move(nname), std::move(ninit)));
+    }
     if (consumeSemicolon) {
         expect(TokenKind::Semicolon, "expected ';' after declaration");
     }
-    return std::make_shared<DeclStmt>(loc, isConst, isFixed, std::move(protoNames), std::move(name), std::move(init));
+    return std::make_shared<DeclGroupStmt>(loc, std::move(decls));
 }
 
 StmtPtr Parser::parseIfStmt() {

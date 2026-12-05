@@ -124,6 +124,9 @@ void Sema::analyzeTopLevel(Program& prog) {
         if (stmt->kind == Stmt::Kind::Decl) {
             auto decl = std::static_pointer_cast<DeclStmt>(stmt);
             analyzeDeclStmt(decl, nullptr, true);
+        } else if (stmt->kind == Stmt::Kind::DeclGroup) {
+            auto grp = std::static_pointer_cast<DeclGroupStmt>(stmt);
+            for (const auto& d : grp->decls) analyzeDeclStmt(d, nullptr, true);
         } else {
             diag_.error(stmt->loc, "only declarations are allowed at top level");
         }
@@ -922,6 +925,11 @@ void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
         case Stmt::Kind::Decl:
             analyzeDeclStmt(std::static_pointer_cast<DeclStmt>(stmt), curFunc, false);
             break;
+        case Stmt::Kind::DeclGroup: {
+            auto grp = std::static_pointer_cast<DeclGroupStmt>(stmt);
+            for (const auto& d : grp->decls) analyzeDeclStmt(d, curFunc, false);
+            break;
+        }
         case Stmt::Kind::Expr:
             analyzeExpr(std::static_pointer_cast<ExprStmt>(stmt)->expr, curFunc);
             break;

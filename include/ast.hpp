@@ -246,6 +246,7 @@ struct Stmt {
     enum class Kind {
         Block,
         Decl,
+        DeclGroup,
         Expr,
         Return,
         If,
@@ -277,6 +278,12 @@ struct DeclStmt : Stmt {
     ExprPtr init; // nullptr for plain clone `Prototype name;`
     DeclStmt(SourceLoc l, bool c, bool f, std::vector<std::string> protos, std::string n, ExprPtr i)
         : Stmt(Kind::Decl, std::move(l)), isConst(c), isFixed(f), protoNames(std::move(protos)), name(std::move(n)), init(std::move(i)) {}
+};
+
+struct DeclGroupStmt : Stmt {
+    std::vector<std::shared_ptr<DeclStmt>> decls;
+    DeclGroupStmt(SourceLoc l, std::vector<std::shared_ptr<DeclStmt>> d)
+        : Stmt(Kind::DeclGroup, std::move(l)), decls(std::move(d)) {}
 };
 
 struct ExprStmt : Stmt {

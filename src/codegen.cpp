@@ -395,6 +395,11 @@ void CCodeGen::emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc) {
         case Stmt::Kind::Decl:
             emitDeclStmt(std::static_pointer_cast<DeclStmt>(stmt), curFunc);
             break;
+        case Stmt::Kind::DeclGroup: {
+            auto grp = std::static_pointer_cast<DeclGroupStmt>(stmt);
+            for (const auto& d : grp->decls) emitDeclStmt(d, curFunc);
+            break;
+        }
         case Stmt::Kind::Expr: {
             auto es = std::static_pointer_cast<ExprStmt>(stmt);
             std::string code = emitExpr(es->expr, curFunc);
