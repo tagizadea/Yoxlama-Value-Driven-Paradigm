@@ -1,0 +1,14 @@
+# Clean build artifacts and ABS cache
+if (exists("build")) {
+    remove("build")
+    print("Removed build/", endl)
+}
+if (exists(".abs")) {
+    remove(".abs")
+    print("Removed .abs/", endl)
+}
+if (exists("compile_commands.json")) {
+    remove("compile_commands.json")
+    print("Removed compile_commands.json", endl)
+}
+print("Clean complete.", endl)

@@ -1,0 +1,84 @@
+// Test 02: Objects, Cloning, Overlay Patching, Field Removal, Composition, Static vs Mutable Methods, Unary Ops
+
+object Pos = {
+    int x : 5,
+    int y : 6
+};
+
+Pos Pos3D = {
+    int y : 10,
+    int z : 0
+};
+
+Pos Pos1D = {
+    -y
+};
+
+object Velocity = {
+    int vx : 1,
+    int vy : 2
+};
+
+(Pos, Velocity) Particle = {
+    int mass : 10
+};
+
+object Counter = {
+    int count : 0,
+
+    // Zero-byte static method
+    const func inc = (inout self) {
+        ++self.count;
+    },
+
+    // Per-instance swappable behavior
+    func onReset = (in self) {
+        body: print("Default reset: ", self.count);
+    }
+};
+
+func customReset = (in Counter+ self) {
+    print("Custom reset: ", self.count);
+};
+
+func main = () {
+    Pos3D p3;
+    assert(p3.x == 5);
+    assert(p3.y == 10);
+    assert(p3.z == 0);
+
+    Pos1D p1;
+    assert(p1.x == 5);
+
+    Particle pt;
+    assert(pt.x == 5);
+    assert(pt.y == 6);
+    assert(pt.vx == 1);
+    assert(pt.vy == 2);
+    assert(pt.mass == 10);
+
+    Counter c;
+    c.inc();
+    c.inc();
+    assert(c.count == 2);
+    c.onReset();
+    c.onReset = customReset;
+    c.onReset();
+
+    // Unary operators
+    int a = 5;
+    int b = -a;
+    int c1 = ++a;
+    int d = a--;
+    bool ok = !false;
+    int mask = ~0;
+    assert(b == -5);
+    assert(c1 == 6);
+    assert(d == 6);
+    assert(a == 5);
+    assert(ok == true);
+    assert(mask == -1);
+
+    print("Test 02 PASSED");
+    return 0;
+};

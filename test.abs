@@ -1,0 +1,75 @@
+# Run all YVPL positive and negative tests
+if (exists("build/yvplc") == false) {
+    print("build/yvplc not found, compiling first...", endl)
+    run("main.abs")
+}
+
+mkdir("build/tests")
+
+let passed = 0;
+let failed = 0;
+
+fn run_cmd_rc(cmd) {
+    system(cmd + "; printf '%d' $? > build/tests/.rc")
+    StoN(read_file("build/tests/.rc"))
+}
+
+fn run_pos_test(name, src, has_stdin, stdin_val, expected_exit) {
+    let out_bin = "build/tests/" + name;
+    let out_c = "build/tests/" + name + ".c";
+    let compile_rc = run_cmd_rc("./build/yvplc " + src + " -o " + out_bin + " --emit-c " + out_c);
+    if (compile_rc != 0) {
+        print("[FAIL] ", name, " (compile failed with ", compile_rc, ")", endl)
+        failed = failed + 1
+    } else {
+        let cmd = "./" + out_bin;
+        if (has_stdin) {
+            cmd = "echo " + stdin_val + " | ./" + out_bin
+        }
+        let run_rc = run_cmd_rc(cmd);
+        if (run_rc == expected_exit) {
+            print("[PASS] ", name, " (exit=", run_rc, ")", endl)
+            passed = passed + 1
+        } else {
+            print("[FAIL] ", name, " (expected exit ", expected_exit, ", got ", run_rc, ")", endl)
+            failed = failed + 1
+        }
+    }
+}
+
+fn run_err_test(name, src) {
+    let rc = run_cmd_rc("./build/yvplc " + src + " --c-only --emit-c build/tests/" + name + ".c > /dev/null 2>&1");
+    if (rc != 0) {
+        print("[PASS] ", name, " (correctly rejected)", endl)
+        passed = passed + 1
+    } else {
+        print("[FAIL] ", name, " (unexpectedly succeeded!)", endl)
+        failed = failed + 1
+    }
+}
+
+print("=== Running Positive YVPL Tests ===", endl)
+run_pos_test("01_poc_complete_in0", "tests/01_poc_complete.yvpl", true, "0", 85)
+run_pos_test("01_poc_complete_in1", "tests/01_poc_complete.yvpl", true, "1", 83)
+run_pos_test("02_objects_and_methods", "tests/02_objects_and_methods.yvpl", false, "", 0)
+run_pos_test("03_functions_and_hooks", "tests/03_functions_and_hooks.yvpl", false, "", 0)
+run_pos_test("04_arrays_and_vector", "tests/04_arrays_and_vector.yvpl", false, "", 0)
+run_pos_test("05_ownership_and_poly", "tests/05_ownership_and_poly.yvpl", false, "", 0)
+run_pos_test("06_metaprogramming", "tests/06_metaprogramming.yvpl", false, "", 0)
+run_pos_test("07_dynamic_tier2_tier3_in0", "tests/07_dynamic_tier2_tier3.yvpl", true, "0", 0)
+run_pos_test("07_dynamic_tier2_tier3_in1", "tests/07_dynamic_tier2_tier3.yvpl", true, "1", 0)
+
+print("=== Running Negative Compile-Error Tests ===", endl)
+run_err_test("err_atomic_scalar", "tests/errors/err_atomic_scalar.yvpl")
+run_err_test("err_const_mut", "tests/errors/err_const_mut.yvpl")
+run_err_test("err_exclusivity", "tests/errors/err_exclusivity.yvpl")
+run_err_test("err_fixed_runtime", "tests/errors/err_fixed_runtime.yvpl")
+run_err_test("err_implicit_slicing", "tests/errors/err_implicit_slicing.yvpl")
+run_err_test("err_plus_reassign", "tests/errors/err_plus_reassign.yvpl")
+
+remove("build/tests/.rc")
+
+print("=== Summary: ", passed, " passed, ", failed, " failed ===", endl)
+if (failed > 0) {
+    exit(1)
+}

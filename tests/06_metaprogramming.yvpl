@@ -1,0 +1,35 @@
+// Test 06: Homoiconic Metaprogramming (stmt values, Template.fields, buildReset)
+
+object Pos3D = {
+    int x : 10,
+    int y : 20,
+    int z : 30
+};
+
+func buildReset = (object Template) {
+    func ResetFn = (inout Template target) {
+        body: {}
+    };
+
+    for (field in Template.fields) {
+        ResetFn.body.append(stmt { target.[field.name] = 0; });
+    }
+    return ResetFn;
+};
+
+fixed func resetPos3D = buildReset(Pos3D);
+
+func main = () {
+    Pos3D p = { x: 42, y: 99, z: 123 };
+    assert(p.x == 42);
+    assert(p.y == 99);
+    assert(p.z == 123);
+
+    resetPos3D(p);
+    assert(p.x == 0);
+    assert(p.y == 0);
+    assert(p.z == 0);
+
+    print("Test 06 PASSED");
+    return 0;
+};

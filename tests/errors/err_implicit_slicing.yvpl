@@ -1,0 +1,8 @@
+object Pos = { int x : 0, int y : 0 };
+Pos Pos3D = { int z : 0 };
+func draw2D = (in Pos p) { print(p.x, p.y); };
+func main = () {
+    Pos3D p3 = { x: 1, y: 2, z: 3 };
+    draw2D(p3);
+    return 0;
+};

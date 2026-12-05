@@ -1,0 +1,58 @@
+// Test 05: Ownership (in/inout/take), Polymorphism (Type+ Prefix Inheritance), & Explicit Projection (as)
+
+object Pos = {
+    int x : 0,
+    int y : 0
+};
+
+Pos Pos3D = {
+    int z : 0
+};
+
+func swap = (inout Pos a, inout Pos b) {
+    Pos temp = take a;
+    a = take b;
+    b = take temp;
+};
+
+func resetExact = (inout Pos p) {
+    p = { x: 0, y: 0 };
+};
+
+func shiftX = (inout Pos+ p, int dx) {
+    p.x = p.x + dx;
+};
+
+func sumXY = (in Pos p) {
+    return p.x + p.y;
+};
+
+func main = () {
+    Pos a = { x: 1, y: 2 };
+    Pos b = { x: 10, y: 20 };
+    swap(a, b);
+    assert(a.x == 10);
+    assert(a.y == 20);
+    assert(b.x == 1);
+    assert(b.y == 2);
+
+    resetExact(b);
+    assert(b.x == 0);
+    assert(b.y == 0);
+
+    // Structural match Type+ works on Pos AND Pos3D without copying or slicing z!
+    Pos3D p3 = { x: 3, y: 4, z: 9 };
+    shiftX(a, 5);
+    shiftX(p3, 7);
+    assert(a.x == 15);
+    assert(p3.x == 10);
+    assert(p3.y == 4);
+    assert(p3.z == 9);
+
+    // Explicit projection `as Pos`
+    Pos projected = p3 as Pos;
+    assert(sumXY(projected) == 14);
+
+    print("Test 05 PASSED");
+    return 0;
+};

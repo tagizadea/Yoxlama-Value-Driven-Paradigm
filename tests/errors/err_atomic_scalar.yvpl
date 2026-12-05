@@ -1,0 +1,2 @@
+int TaggedInt = { int tag : 1 };
+func main = () { return 0; };

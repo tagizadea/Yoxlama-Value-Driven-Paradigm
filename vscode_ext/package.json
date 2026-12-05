@@ -1,0 +1,35 @@
+{
+  "name": "yvpl-syntax",
+  "displayName": "YVPL Language Support",
+  "description": "Syntax highlighting and language configuration for YVPL (Value-Driven Paradigm Language)",
+  "version": "0.1.0",
+  "publisher": "ali",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "yvpl",
+        "aliases": [
+          "YVPL",
+          "yvpl"
+        ],
+        "extensions": [
+          ".yvpl"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "yvpl",
+        "scopeName": "source.yvpl",
+        "path": "./syntaxes/yvpl.tmLanguage.json"
+      }
+    ]
+  }
+}

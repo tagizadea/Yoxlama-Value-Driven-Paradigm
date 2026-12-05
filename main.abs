@@ -1,0 +1,16 @@
+# Build YVPLC (C++20 with g++-16)
+set_include("include")
+
+let sources = glob("src", ".cpp");
+let dirty = track(sources);
+
+let objs = compile({
+    compiler_path: "g++-16",
+    src: sources,
+    tracked_src: dirty,
+    out_dir: "build",
+    flag: "-std=c++20 -Wall -Wextra -Wno-unused-parameter -O2 -I./include"
+}, true);
+
+let exe = link(objs, "build/yvplc", "g++-16");
+print("Built YVPLC: ", exe, endl)

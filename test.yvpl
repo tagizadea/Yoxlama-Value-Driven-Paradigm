@@ -1,0 +1,7 @@
+
+int a = 5;
+
+func main = (){
+    print(a);
+};
+

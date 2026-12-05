@@ -1,0 +1,23 @@
+# Build outputs
+build/
+a.out
+*.o
+*.a
+*.so
+*.dylib
+*.dSYM/
+*.yvpl.c
+
+# Ali's Build System
+.abs/
+alis-build-system/
+
+# IDE & tooling
+compile_commands.json
+.cache/
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1922 @@
+#include "sema.hpp"
+#include <algorithm>
+#include <iostream>
+#include <unordered_set>
+
+namespace yvpl {
+
+Sema::Sema(DiagnosticEngine& diag) : diag_(diag) {
+    pushScope(); // global scope
+
+    // Register built-in `const` root scalar primitives
+    auto addScalar = [&](const std::string& name, ScalarKind sk, ConstVal def) {
+        VarSymbol sym;
+        sym.name = name;
+        sym.cName = name;
+        sym.type = Type::makeScalar(sk, def);
+        sym.isConst = true;
+        sym.isFixed = true;
+        sym.isPrototypeOnly = true;
+        sym.constVal.data = sym.type;
+        declareVar(std::move(sym));
+    };
+
+    ConstVal zeroInt; zeroInt.data = int64_t(0);
+    ConstVal zeroDbl; zeroDbl.data = double(0.0);
+    addScalar("int", ScalarKind::Int, zeroInt);
+    addScalar("long", ScalarKind::Long, zeroInt);
+    addScalar("char", ScalarKind::Char, zeroInt);
+    addScalar("double", ScalarKind::Double, zeroDbl);
+    addScalar("bool", ScalarKind::Bool, zeroInt);
+
+    // Register built-in `const` root structural primitives
+    auto addRoot = [&](const std::string& name, Type::Kind tk) {
+        VarSymbol sym;
+        sym.name = name;
+        sym.cName = name;
+        sym.type = Type::makeRoot(tk);
+        sym.isConst = true;
+        sym.isFixed = true;
+        sym.isPrototypeOnly = true;
+        sym.constVal.data = sym.type;
+        declareVar(std::move(sym));
+    };
+    addRoot("object", Type::Kind::RootObject);
+    addRoot("array", Type::Kind::RootArray);
+    addRoot("func", Type::Kind::RootFunc);
+    addRoot("stmt", Type::Kind::RootStmt);
+}
+
+void Sema::pushScope() {
+    scopes_.emplace_back();
+}
+
+void Sema::popScope() {
+    if (!scopes_.empty()) scopes_.pop_back();
+}
+
+VarSymbol* Sema::lookupVar(const std::string& name) {
+    for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
+        auto found = it->vars.find(name);
+        if (found != it->vars.end()) return &found->second;
+    }
+    return nullptr;
+}
+
+VarSymbol& Sema::declareVar(VarSymbol sym) {
+    auto& s = scopes_.back().vars[sym.name];
+    s = std::move(sym);
+    return s;
+}
+
+ObjectProtoPtr Sema::registerObject(ObjectProtoPtr obj) {
+    if (obj->id == 0) {
+        obj->id = nextObjId_++;
+        if (obj->name.empty()) obj->name = "AnonObj_" + std::to_string(obj->id);
+        info_.allObjects.push_back(obj);
+    }
+    return obj;
+}
+
+ArrayProtoPtr Sema::registerArray(ArrayProtoPtr arr) {
+    if (arr->id == 0) {
+        arr->id = nextArrId_++;
+        if (arr->name.empty()) arr->name = "Arr_" + std::to_string(arr->id);
+        info_.allArrays.push_back(arr);
+    }
+    return arr;
+}
+
+FuncProtoPtr Sema::registerFunc(FuncProtoPtr fn) {
+    if (fn->id == 0) {
+        fn->id = nextFuncId_++;
+        if (fn->name.empty()) fn->name = "anon_fn_" + std::to_string(fn->id);
+        if (fn->cName.empty()) {
+            if (fn->ownerObj) {
+                fn->cName = "yvpl_m_" + fn->ownerObj->name + "_" + fn->name + "_" + std::to_string(fn->id);
+            } else {
+                fn->cName = "yvpl_fn_" + fn->name + "_" + std::to_string(fn->id);
+            }
+        }
+        info_.allFuncs.push_back(fn);
+    }
+    return fn;
+}
+
+bool Sema::analyze(Program& prog) {
+    analyzeTopLevel(prog);
+    // Analyze all registered non-generic concrete functions
+    for (size_t i = 0; i < info_.allFuncs.size(); ++i) {
+        auto fn = info_.allFuncs[i];
+        if (!fn->isGenericMeta) {
+            analyzeFuncBody(fn);
+        }
+    }
+    return !diag_.hasErrors();
+}
+
+void Sema::analyzeTopLevel(Program& prog) {
+    for (const auto& stmt : prog.topLevel) {
+        if (stmt->kind == Stmt::Kind::Decl) {
+            auto decl = std::static_pointer_cast<DeclStmt>(stmt);
+            analyzeDeclStmt(decl, nullptr, true);
+        } else {
+            diag_.error(stmt->loc, "only declarations are allowed at top level");
+        }
+    }
+    if (auto* mainSym = lookupVar("main")) {
+        if (mainSym->type && mainSym->type->isFunc()) {
+            info_.mainFunc = mainSym->type->fn;
+        }
+    }
+}
+
+void Sema::scanForDynamicReassignments(const std::vector<StmtPtr>& stmts,
+                                       std::unordered_map<std::string, bool>& dynObjVars,
+                                       std::unordered_map<std::string, std::vector<std::string>>& dynFuncVars) {
+    for (const auto& st : stmts) {
+        if (!st) continue;
+        switch (st->kind) {
+            case Stmt::Kind::Block:
+                scanForDynamicReassignments(std::static_pointer_cast<BlockStmt>(st)->stmts, dynObjVars, dynFuncVars);
+                break;
+            case Stmt::Kind::If: {
+                auto ifs = std::static_pointer_cast<IfStmt>(st);
+                if (ifs->thenBranch) scanForDynamicReassignments({ifs->thenBranch}, dynObjVars, dynFuncVars);
+                if (ifs->elseBranch) scanForDynamicReassignments({ifs->elseBranch}, dynObjVars, dynFuncVars);
+                break;
+            }
+            case Stmt::Kind::While: {
+                auto ws = std::static_pointer_cast<WhileStmt>(st);
+                if (ws->body) scanForDynamicReassignments({ws->body}, dynObjVars, dynFuncVars);
+                break;
+            }
+            case Stmt::Kind::For: {
+                auto fs = std::static_pointer_cast<ForStmt>(st);
+                if (fs->body) scanForDynamicReassignments({fs->body}, dynObjVars, dynFuncVars);
+                break;
+            }
+            case Stmt::Kind::Expr: {
+                auto es = std::static_pointer_cast<ExprStmt>(st);
+                if (es->expr && es->expr->kind == Expr::Kind::Assign) {
+                    auto asgn = std::static_pointer_cast<AssignExpr>(es->expr);
+                    if (asgn->target && asgn->target->kind == Expr::Kind::Ident) {
+                        std::string vname = std::static_pointer_cast<IdentExpr>(asgn->target)->name;
+                        if (asgn->value && asgn->value->kind == Expr::Kind::Patch) {
+                            auto pe = std::static_pointer_cast<PatchExpr>(asgn->value);
+                            // Check if it adds/removes fields (structural mutation at runtime!)
+                            for (const auto& item : pe->items) {
+                                if (item.kind == PatchItem::Kind::Remove || !item.protoNames.empty()) {
+                                    dynObjVars[vname] = true;
+                                }
+                            }
+                        } else if (asgn->value && asgn->value->kind == Expr::Kind::Ident) {
+                            std::string rhsName = std::static_pointer_cast<IdentExpr>(asgn->value)->name;
+                            dynFuncVars[vname].push_back(rhsName);
+                        } else if (asgn->value && asgn->value->kind == Expr::Kind::Func) {
+                            dynFuncVars[vname].push_back("__inline_patch__");
+                        }
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
+ObjectProtoPtr Sema::composeObjects(const std::vector<ObjectProtoPtr>& bases, const std::string& name, const SourceLoc& loc) {
+    auto res = std::make_shared<ObjectProto>();
+    res->name = name;
+    for (const auto& b : bases) {
+        res->ancestors.push_back(b);
+        for (const auto& f : b->fields) {
+            if (auto* existing = res->findFieldMut(f.name)) {
+                *existing = f; // right overrides left
+            } else {
+                res->fields.push_back(f);
+            }
+        }
+    }
+    return res;
+}
+
+ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::shared_ptr<PatchExpr>& patch,
+                                      const std::string& name, bool /*isConstBinding*/) {
+    auto res = std::make_shared<ObjectProto>();
+    res->name = name;
+    if (base) {
+        res->fields = base->fields;
+        res->ancestors.push_back(base);
+    }
+
+    for (const auto& item : patch->items) {
+        if (item.kind == PatchItem::Kind::Remove) {
+            auto it = std::remove_if(res->fields.begin(), res->fields.end(),
+                                     [&](const FieldInfo& f) { return f.name == item.name; });
+            if (it == res->fields.end()) {
+                diag_.error(item.loc, "cannot remove field '" + item.name + "': field does not exist in prototype");
+            } else {
+                res->fields.erase(it, res->fields.end());
+            }
+            continue;
+        }
+
+        // Field declaration or override
+        if (item.protoNames.empty()) {
+            // Override existing field value: `x: 10`
+            auto* existing = res->findFieldMut(item.name);
+            if (!existing) {
+                diag_.error(item.loc, "field '" + item.name + "' does not exist in base prototype");
+                continue;
+            }
+            if (item.value) {
+                existing->defaultExpr = item.value;
+                EvalContext ctx;
+                existing->defaultVal = evalExprConst(item.value, ctx);
+            }
+            continue;
+        }
+
+        // New or re-typed field: resolve protoNames
+        TypePtr fieldType;
+        if (item.protoNames.size() > 1) {
+            std::vector<ObjectProtoPtr> subBases;
+            for (const auto& pn : item.protoNames) {
+                auto* sym = lookupVar(pn);
+                if (!sym || !sym->type || !sym->type->isObject()) {
+                    diag_.error(item.loc, "'" + pn + "' is not an object prototype");
+                } else {
+                    subBases.push_back(sym->type->obj);
+                }
+            }
+            auto composed = registerObject(composeObjects(subBases, name + "_" + item.name, item.loc));
+            fieldType = Type::makeObject(composed);
+        } else {
+            const std::string& pn = item.protoNames[0];
+            auto* sym = lookupVar(pn);
+            if (!sym || !sym->type) {
+                diag_.error(item.loc, "unknown prototype or type '" + pn + "'");
+                continue;
+            }
+            if (sym->type->kind == Type::Kind::RootFunc) {
+                if (item.value && item.value->kind == Expr::Kind::Func) {
+                    auto fn = buildFuncProto(nullptr, std::static_pointer_cast<FuncExpr>(item.value), item.name, res);
+                    fieldType = Type::makeFunc(fn);
+                } else {
+                    fieldType = sym->type;
+                }
+            } else if (sym->type->kind == Type::Kind::RootArray) {
+                if (item.value && item.value->kind == Expr::Kind::Patch) {
+                    auto ap = buildArrayProto(nullptr, std::static_pointer_cast<PatchExpr>(item.value), name + "_" + item.name, nullptr);
+                    fieldType = Type::makeArray(ap);
+                } else {
+                    fieldType = sym->type;
+                }
+            } else if (sym->type->kind == Type::Kind::RootObject) {
+                if (item.value && item.value->kind == Expr::Kind::Patch) {
+                    auto sub = applyObjectPatch(nullptr, std::static_pointer_cast<PatchExpr>(item.value), name + "_" + item.name, item.isConst);
+                    fieldType = Type::makeObject(registerObject(sub));
+                } else {
+                    fieldType = sym->type;
+                }
+            } else if (sym->type->isScalar() && item.value && item.value->kind == Expr::Kind::Patch) {
+                diag_.error(item.loc, "scalar primitive '" + pn + "' is atomic and cannot be structurally patched");
+                continue;
+            } else {
+                fieldType = sym->type;
+            }
+        }
+
+        FieldInfo fi;
+        fi.name = item.name;
+        fi.type = fieldType;
+        fi.isConst = item.isConst;
+        fi.isStaticMethod = (item.isConst && fieldType && fieldType->isFunc());
+        fi.defaultExpr = item.value;
+        if (fieldType && fieldType->isFunc()) {
+            fi.defaultVal.data = fieldType;
+        } else if (item.value && item.value->kind != Expr::Kind::Patch) {
+            EvalContext ctx;
+            fi.defaultVal = evalExprConst(item.value, ctx);
+        } else if (fieldType && fieldType->isScalar()) {
+            fi.defaultVal = fieldType->scalarDefault;
+        }
+
+        if (auto* existing = res->findFieldMut(item.name)) {
+            *existing = std::move(fi);
+        } else {
+            res->fields.push_back(std::move(fi));
+        }
+    }
+
+    return res;
+}
+
+ArrayProtoPtr Sema::buildArrayProto(const ArrayProtoPtr& base, const std::shared_ptr<PatchExpr>& patch,
+                                    const std::string& name, FuncProtoPtr curFunc) {
+    auto res = std::make_shared<ArrayProto>();
+    res->name = name;
+    if (base) {
+        res->elemType = base->elemType;
+        res->hasStaticLen = base->hasStaticLen;
+        res->staticLen = base->staticLen;
+        res->lenExpr = base->lenExpr;
+    }
+
+    if (patch) {
+        for (const auto& item : patch->items) {
+            if (item.name == "type" && item.value) {
+                if (item.value->kind == Expr::Kind::Ident) {
+                    std::string tn = std::static_pointer_cast<IdentExpr>(item.value)->name;
+                    auto* sym = lookupVar(tn);
+                    if (sym && sym->type) {
+                        if (sym->constVal.isType()) {
+                            res->elemType = sym->constVal.asType();
+                        } else {
+                            res->elemType = sym->type;
+                        }
+                    } else {
+                        diag_.error(item.loc, "unknown element type '" + tn + "' for array");
+                    }
+                }
+            } else if (item.name == "len" && item.value) {
+                res->lenExpr = item.value;
+                EvalContext ctx;
+                ConstVal lenVal = evalExprConst(item.value, ctx);
+                if (lenVal.isInt() && !ctx.aborted && lenVal.asInt() > 0) {
+                    res->hasStaticLen = true;
+                    res->staticLen = lenVal.asInt();
+                } else {
+                    res->hasStaticLen = false;
+                    res->staticLen = 0;
+                    if (curFunc) {
+                        analyzeExpr(item.value, curFunc);
+                    }
+                }
+            }
+        }
+    }
+    if (!res->elemType) {
+        res->elemType = Type::makeScalar(ScalarKind::Int);
+    }
+    return registerArray(res);
+}
+
+static void expandBaseStmts(std::vector<StmtPtr>& stmts, const std::vector<StmtPtr>& baseStmts) {
+    std::vector<StmtPtr> out;
+    for (const auto& s : stmts) {
+        if (!s) continue;
+        if (s->kind == Stmt::Kind::Base) {
+            for (const auto& bs : baseStmts) out.push_back(bs);
+        } else if (s->kind == Stmt::Kind::Block) {
+            auto blk = std::static_pointer_cast<BlockStmt>(s);
+            auto copy = std::make_shared<BlockStmt>(blk->loc, blk->stmts);
+            expandBaseStmts(copy->stmts, baseStmts);
+            out.push_back(copy);
+        } else {
+            out.push_back(s);
+        }
+    }
+    stmts = std::move(out);
+}
+
+FuncProtoPtr Sema::buildFuncProto(const FuncProtoPtr& base, const std::shared_ptr<FuncExpr>& fexpr,
+                                  const std::string& name, ObjectProtoPtr ownerObj) {
+    auto fn = std::make_shared<FuncProto>();
+    fn->name = name;
+    fn->ownerObj = ownerObj ? ownerObj : (base ? base->ownerObj : nullptr);
+
+    if (base) {
+        fn->params = base->params;
+        fn->slots = base->slots;
+        fn->returnType = base->returnType;
+        fn->capturedEnv = base->capturedEnv;
+    }
+
+    if (fexpr) {
+        // Merge parameters (override default or append new)
+        for (const auto& pd : fexpr->params) {
+            ResolvedParam rp;
+            rp.mode = pd.mode;
+            rp.isStructuralPlus = pd.isStructuralPlus;
+            rp.name = pd.name;
+            rp.defaultExpr = pd.defaultValue;
+            if (pd.defaultValue) {
+                EvalContext ctx;
+                rp.defaultVal = evalExprConst(pd.defaultValue, ctx);
+            }
+
+            if (pd.name == "self" && pd.typeName.empty() && fn->ownerObj) {
+                rp.isSelf = true;
+                rp.type = Type::makeObject(fn->ownerObj);
+                rp.isStructuralPlus = true; // prefix inheritance for inherited methods!
+            } else if (pd.typeName.empty()) {
+                // Generic/meta parameter like `in T`
+                fn->isGenericMeta = true;
+                rp.type = Type::makeRoot(Type::Kind::Meta);
+            } else {
+                auto* tsym = lookupVar(pd.typeName);
+                if (!tsym || !tsym->type) {
+                    diag_.error(pd.loc, "unknown parameter type '" + pd.typeName + "'");
+                    rp.type = Type::makeScalar(ScalarKind::Int);
+                } else if (tsym->type->isRootStructural()) {
+                    // e.g. `(object Template)` -> metaprogramming function!
+                    fn->isGenericMeta = true;
+                    rp.type = tsym->type;
+                } else {
+                    rp.type = tsym->type;
+                }
+            }
+
+            bool replaced = false;
+            for (auto& ep : fn->params) {
+                if (ep.name == rp.name) {
+                    ep = rp;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                fn->params.push_back(std::move(rp));
+            }
+        }
+
+        // Merge slots
+        for (const auto& si : fexpr->slots) {
+            if (si.kind == FuncSlotItem::Kind::Before || si.kind == FuncSlotItem::Kind::After) {
+                bool found = false;
+                for (auto& existing : fn->slots) {
+                    if (existing.label == si.label) {
+                        if (si.kind == FuncSlotItem::Kind::Before) {
+                            for (const auto& st : si.stmts) existing.beforeStmts.push_back(st);
+                        } else {
+                            for (const auto& st : si.stmts) existing.afterStmts.push_back(st);
+                        }
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    diag_.error(si.loc, "cannot attach hook to unknown slot '" + si.label + "'");
+                }
+            } else {
+                // Normal or Unlabeled slot: override existing or append new
+                bool found = false;
+                for (auto& existing : fn->slots) {
+                    if (existing.label == si.label) {
+                        std::vector<StmtPtr> prevStmts;
+                        for (const auto& s : existing.beforeStmts) prevStmts.push_back(s);
+                        for (const auto& s : existing.stmts) prevStmts.push_back(s);
+                        for (const auto& s : existing.afterStmts) prevStmts.push_back(s);
+
+                        std::vector<StmtPtr> newStmts = si.stmts;
+                        expandBaseStmts(newStmts, prevStmts);
+                        existing.stmts = std::move(newStmts);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    ResolvedSlot rs;
+                    rs.label = si.label;
+                    rs.stmts = si.stmts;
+                    fn->slots.push_back(std::move(rs));
+                }
+            }
+        }
+    }
+
+    fn->rebuildFlattened();
+    return registerFunc(fn);
+}
+
+void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr curFunc, bool isTopLevel) {
+    // Resolve prototype(s)
+    std::vector<VarSymbol*> protoSyms;
+    for (const auto& pn : decl->protoNames) {
+        auto* sym = lookupVar(pn);
+        if (!sym || !sym->type) {
+            diag_.error(decl->loc, "unknown prototype or type '" + pn + "'");
+            return;
+        }
+        protoSyms.push_back(sym);
+    }
+
+    VarSymbol sym;
+    sym.name = decl->name;
+    sym.cName = decl->name;
+    sym.isConst = decl->isConst;
+    sym.isFixed = decl->isFixed;
+    sym.tier = Tier::Tier1_Static;
+
+    // Case 1: Composition `(Pos, Stats) Entity = { ... };`
+    if (protoSyms.size() > 1) {
+        std::vector<ObjectProtoPtr> bases;
+        for (auto* ps : protoSyms) {
+            if (!ps->type->isObject()) {
+                diag_.error(decl->loc, "prototype composition requires object prototypes, got '" + ps->type->displayName() + "'");
+                return;
+            }
+            bases.push_back(ps->type->obj);
+        }
+        auto composed = composeObjects(bases, decl->name, decl->loc);
+        if (decl->init) {
+            if (decl->init->kind == Expr::Kind::Patch) {
+                composed = applyObjectPatch(composed, std::static_pointer_cast<PatchExpr>(decl->init), decl->name, decl->isConst);
+            } else {
+                diag_.error(decl->init->loc, "expected patch block '{ ... }' for composed object");
+            }
+        }
+        composed = registerObject(composed);
+        sym.type = Type::makeObject(composed);
+        sym.constVal.data = sym.type;
+        sym.isPrototypeOnly = isTopLevel;
+        info_.declSymbols[decl.get()] = sym;
+        declareVar(std::move(sym));
+        return;
+    }
+
+    // Single prototype
+    VarSymbol* protoSym = protoSyms[0];
+    TypePtr protoType = protoSym->type;
+
+    // Case 2: Root structural primitive (`object`, `array`, `func`, `stmt`)
+    if (protoType->isRootStructural()) {
+        // Plain alias: `const func fn;` or `const object obj;`
+        if (!decl->init) {
+            sym.type = protoType;
+            sym.constVal.data = protoType;
+            sym.isPrototypeOnly = true;
+            info_.declSymbols[decl.get()] = sym;
+            declareVar(std::move(sym));
+            return;
+        }
+
+        if (protoType->kind == Type::Kind::RootObject) {
+            if (decl->init->kind == Expr::Kind::Patch) {
+                auto obj = applyObjectPatch(nullptr, std::static_pointer_cast<PatchExpr>(decl->init), decl->name, decl->isConst);
+                obj = registerObject(obj);
+                sym.type = Type::makeObject(obj);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+            // Could be a compile-time function returning an object prototype, e.g. `fixed const object IntVec = Vector(int);`
+            EvalContext ctx;
+            ConstVal cv = evalExprConst(decl->init, ctx);
+            if (cv.isType() && cv.asType()->isObject() && !ctx.aborted) {
+                auto obj = cv.asType()->obj;
+                obj->name = decl->name;
+                obj = registerObject(obj);
+                sym.type = Type::makeObject(obj);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+            if (decl->isFixed) {
+                diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': " +
+                            (ctx.abortReason.empty() ? "initializer could not be resolved at compile time" : ctx.abortReason));
+                return;
+            }
+            diag_.error(decl->init->loc, "could not resolve object initializer for '" + decl->name + "'");
+            return;
+        }
+
+        if (protoType->kind == Type::Kind::RootArray) {
+            if (decl->init->kind == Expr::Kind::Patch) {
+                auto arr = buildArrayProto(nullptr, std::static_pointer_cast<PatchExpr>(decl->init), decl->name, curFunc);
+                if (!arr->hasStaticLen) {
+                    sym.tier = Tier::Tier3_Runtime;
+                    if (decl->isFixed) {
+                        diag_.error(decl->loc, "'fixed' constraint violated for array '" + decl->name + "': length is not statically known at compile time");
+                    }
+                }
+                sym.type = Type::makeArray(arr);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel && arr->hasStaticLen;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+            diag_.error(decl->init->loc, "expected array configuration '{ type: T, len: N }'");
+            return;
+        }
+
+        if (protoType->kind == Type::Kind::RootFunc) {
+            if (decl->init->kind == Expr::Kind::Func) {
+                auto fn = buildFuncProto(nullptr, std::static_pointer_cast<FuncExpr>(decl->init), decl->name, nullptr);
+                sym.type = Type::makeFunc(fn);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+            // Could be a compile-time metaprogramming call like `fixed func resetPos3D = buildReset(Pos3D);`
+            EvalContext ctx;
+            ConstVal cv = evalExprConst(decl->init, ctx);
+            if (cv.isType() && cv.asType()->isFunc() && !ctx.aborted) {
+                auto fn = cv.asType()->fn;
+                fn->name = decl->name;
+                fn->cName = "yvpl_fn_" + decl->name + "_" + std::to_string(fn->id);
+                fn->isGenericMeta = false;
+                fn->rebuildFlattened();
+                sym.type = Type::makeFunc(fn);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+            if (decl->isFixed) {
+                diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': " +
+                            (ctx.abortReason.empty() ? "function initializer could not be resolved at compile time" : ctx.abortReason));
+                return;
+            }
+            diag_.error(decl->init->loc, "expected function literal or compile-time function builder for '" + decl->name + "'");
+            return;
+        }
+    }
+
+    // Case 3: Scalar primitive declaration (or scalar clone like `const int MaxHP = 100; MaxHP hp;`)
+    if (protoType->isScalar()) {
+        if (decl->init && decl->init->kind == Expr::Kind::Patch) {
+            diag_.error(decl->loc, "scalar primitive '" + protoSym->name + "' is atomic and cannot be structurally patched");
+            return;
+        }
+        sym.type = protoType;
+        if (decl->init) {
+            TypePtr initT = analyzeExpr(decl->init, curFunc);
+            if (initT && !initT->isScalar()) {
+                diag_.error(decl->init->loc, "cannot initialize scalar '" + decl->name + "' with non-scalar type '" + initT->displayName() + "'");
+            }
+            EvalContext ctx;
+            ConstVal cv = evalExprConst(decl->init, ctx);
+            if (cv.isKnown() && !ctx.aborted) {
+                sym.constVal = cv;
+                if (decl->isConst && isTopLevel) {
+                    sym.type = Type::makeScalar(protoType->scalar, cv);
+                }
+            } else if (decl->isFixed) {
+                diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': " +
+                            (ctx.abortReason.empty() ? "initializer depends on runtime state" : ctx.abortReason));
+            }
+        } else {
+            sym.constVal = protoType->scalarDefault;
+        }
+        sym.isPrototypeOnly = false;
+        info_.declSymbols[decl.get()] = sym;
+        if (isTopLevel) info_.globalDecls.push_back(decl.get());
+        declareVar(std::move(sym));
+        return;
+    }
+
+    // Case 4: Cloning an existing Object prototype
+    if (protoType->isObject()) {
+        auto baseObj = protoType->obj;
+        if (decl->init && decl->init->kind == Expr::Kind::Patch) {
+            auto patch = std::static_pointer_cast<PatchExpr>(decl->init);
+            bool hasStructuralEdit = false;
+            for (const auto& item : patch->items) {
+                if (item.kind == PatchItem::Kind::Remove || !item.protoNames.empty()) {
+                    hasStructuralEdit = true;
+                    break;
+                }
+            }
+            if (hasStructuralEdit) {
+                auto derived = applyObjectPatch(baseObj, patch, decl->name, decl->isConst);
+                derived = registerObject(derived);
+                sym.type = Type::makeObject(derived);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+            // Value initialization patch: `Entity player = { x: 10, hp: 120 };`
+            for (const auto& item : patch->items) {
+                auto* fi = baseObj->findField(item.name);
+                if (!fi) {
+                    diag_.error(item.loc, "unknown field '" + item.name + "' in '" + baseObj->name + "'");
+                } else if (item.value) {
+                    analyzeExpr(item.value, curFunc);
+                }
+            }
+            sym.type = protoType;
+        } else if (decl->init) {
+            TypePtr initT = analyzeExpr(decl->init, curFunc);
+            if (initT && !typesExactMatch(initT, protoType)) {
+                diag_.error(decl->init->loc, "implicit slicing or type mismatch: cannot initialize '" +
+                            protoType->displayName() + "' from '" + initT->displayName() +
+                            "' (use explicit 'as " + baseObj->name + "' if projection is intended)");
+            }
+            if (decl->isFixed) {
+                EvalContext ctx;
+                ConstVal cv = evalExprConst(decl->init, ctx);
+                if (!cv.isKnown() || ctx.aborted) {
+                    diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': " +
+                                (ctx.abortReason.empty() ? "initializer depends on runtime state" : ctx.abortReason));
+                } else {
+                    sym.constVal = cv;
+                }
+            }
+            sym.type = protoType;
+        } else {
+            // Plain clone: `Pos p;` or `IntVec nums;`
+            if (!isTopLevel && currentDynObjVars_.count(decl->name)) {
+                if (decl->isFixed) {
+                    diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': variable is dynamically extended/mutated in shape at runtime");
+                }
+                sym.type = Type::makeDynObject(baseObj);
+                sym.tier = Tier::Tier3_Runtime;
+            } else {
+                sym.type = protoType;
+            }
+        }
+        sym.isPrototypeOnly = false;
+        info_.declSymbols[decl.get()] = sym;
+        if (isTopLevel) info_.globalDecls.push_back(decl.get());
+        declareVar(std::move(sym));
+        return;
+    }
+
+    // Case 5: Cloning an existing Array prototype (e.g. `Int3 tri = [10, 20, 30];`)
+    if (protoType->isArray()) {
+        auto arr = protoType->arr;
+        sym.type = protoType;
+        if (!arr->hasStaticLen) {
+            sym.tier = Tier::Tier3_Runtime;
+            if (decl->isFixed) {
+                diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': array length is dynamic");
+            }
+        }
+        if (decl->init) {
+            if (decl->init->kind == Expr::Kind::ArrayLit) {
+                auto al = std::static_pointer_cast<ArrayLitExpr>(decl->init);
+                if (arr->hasStaticLen && static_cast<int64_t>(al->elements.size()) != arr->staticLen) {
+                    diag_.error(al->loc, "array literal has " + std::to_string(al->elements.size()) +
+                                " elements, expected " + std::to_string(arr->staticLen));
+                }
+                for (const auto& el : al->elements) {
+                    analyzeExpr(el, curFunc);
+                }
+            } else {
+                analyzeExpr(decl->init, curFunc);
+            }
+        }
+        info_.declSymbols[decl.get()] = sym;
+        if (isTopLevel) info_.globalDecls.push_back(decl.get());
+        declareVar(std::move(sym));
+        return;
+    }
+
+    // Case 6: Cloning / Patching an existing Function prototype
+    if (protoType->isFunc()) {
+        auto baseFn = protoType->fn;
+        if (decl->init && decl->init->kind == Expr::Kind::Func) {
+            auto derived = buildFuncProto(baseFn, std::static_pointer_cast<FuncExpr>(decl->init), decl->name, nullptr);
+            sym.type = Type::makeFunc(derived);
+            sym.constVal.data = sym.type;
+            sym.isPrototypeOnly = isTopLevel;
+            info_.declSymbols[decl.get()] = sym;
+            declareVar(std::move(sym));
+            return;
+        }
+        if (decl->init && decl->init->kind == Expr::Kind::Patch) {
+            auto pe = std::static_pointer_cast<PatchExpr>(decl->init);
+            if (pe->items.empty()) {
+                // Empty `{}` function clone (e.g. `Attack Copy = {};`)
+                auto emptyF = std::make_shared<FuncExpr>(pe->loc, false, std::vector<ParamDecl>{}, std::vector<FuncSlotItem>{});
+                auto derived = buildFuncProto(baseFn, emptyF, decl->name, nullptr);
+                sym.type = Type::makeFunc(derived);
+                sym.constVal.data = sym.type;
+                sym.isPrototypeOnly = isTopLevel;
+                info_.declSymbols[decl.get()] = sym;
+                declareVar(std::move(sym));
+                return;
+            }
+        }
+
+        // Function variable (possibly reassigned in a runtime branch, e.g. `CalculateDamage activeFormula;`)
+        if (!isTopLevel && currentDynFuncVars_.count(decl->name)) {
+            if (decl->isFixed) {
+                diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': function value is dynamically reassigned at runtime");
+            }
+            auto dynT = Type::makeDynFunc(baseFn);
+            info_.allDynFuncs.push_back(dynT);
+            sym.type = dynT;
+            sym.tier = Tier::Tier2_Union;
+            sym.isPrototypeOnly = false;
+            info_.declSymbols[decl.get()] = sym;
+            declareVar(std::move(sym));
+            return;
+        }
+
+        // Plain alias/clone of a function
+        auto cloned = buildFuncProto(baseFn, nullptr, decl->name, nullptr);
+        sym.type = Type::makeFunc(cloned);
+        sym.constVal.data = sym.type;
+        sym.isPrototypeOnly = isTopLevel;
+        info_.declSymbols[decl.get()] = sym;
+        declareVar(std::move(sym));
+        return;
+    }
+
+    diag_.error(decl->loc, "unsupported prototype '" + protoSym->name + "' in declaration");
+}
+
+void Sema::analyzeFuncBody(const FuncProtoPtr& fn) {
+    if (!fn || analyzedFuncs_[fn.get()]) return;
+    analyzedFuncs_[fn.get()] = true;
+
+    fn->rebuildFlattened();
+
+    // Save outer dynamic-var maps and scan this function's body
+    auto savedDynObj = currentDynObjVars_;
+    auto savedDynFunc = currentDynFuncVars_;
+    currentDynObjVars_.clear();
+    currentDynFuncVars_.clear();
+    scanForDynamicReassignments(fn->flattenedStmts, currentDynObjVars_, currentDynFuncVars_);
+
+    pushScope();
+
+    // Inject captured compile-time environment (e.g., `T -> int` for `IntVec.push`)
+    for (const auto& [k, v] : fn->capturedEnv) {
+        VarSymbol cap;
+        cap.name = k;
+        cap.cName = k;
+        cap.isConst = true;
+        cap.constVal = v;
+        if (v.isType()) {
+            cap.type = v.asType();
+            cap.isPrototypeOnly = true;
+        } else if (v.isInt()) {
+            cap.type = Type::makeScalar(ScalarKind::Int, v);
+        }
+        declareVar(std::move(cap));
+    }
+
+    // Declare parameters in function scope
+    for (auto& p : fn->params) {
+        VarSymbol ps;
+        ps.name = p.name;
+        ps.cName = p.name;
+        ps.type = p.type;
+        ps.isParam = true;
+        ps.passMode = p.mode;
+        ps.isConst = (p.mode == PassMode::In);
+        ps.isStructuralPlus = p.isStructuralPlus;
+        declareVar(std::move(ps));
+    }
+
+    for (const auto& st : fn->flattenedStmts) {
+        analyzeStmt(st, fn);
+    }
+
+    if (!fn->returnType) {
+        fn->returnType = Type::makeScalar(ScalarKind::Void);
+    }
+
+    popScope();
+    currentDynObjVars_ = std::move(savedDynObj);
+    currentDynFuncVars_ = std::move(savedDynFunc);
+}
+
+void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
+    if (!stmt) return;
+    switch (stmt->kind) {
+        case Stmt::Kind::Block: {
+            pushScope();
+            for (const auto& s : std::static_pointer_cast<BlockStmt>(stmt)->stmts) {
+                analyzeStmt(s, curFunc);
+            }
+            popScope();
+            break;
+        }
+        case Stmt::Kind::Decl:
+            analyzeDeclStmt(std::static_pointer_cast<DeclStmt>(stmt), curFunc, false);
+            break;
+        case Stmt::Kind::Expr:
+            analyzeExpr(std::static_pointer_cast<ExprStmt>(stmt)->expr, curFunc);
+            break;
+        case Stmt::Kind::Return: {
+            auto rs = std::static_pointer_cast<ReturnStmt>(stmt);
+            if (rs->value) {
+                TypePtr rt = analyzeExpr(rs->value, curFunc);
+                if (curFunc && rt && !curFunc->returnType) {
+                    curFunc->returnType = rt;
+                }
+            } else if (curFunc && !curFunc->returnType) {
+                curFunc->returnType = Type::makeScalar(ScalarKind::Void);
+            }
+            break;
+        }
+        case Stmt::Kind::If: {
+            auto ifs = std::static_pointer_cast<IfStmt>(stmt);
+            analyzeExpr(ifs->cond, curFunc);
+            analyzeStmt(ifs->thenBranch, curFunc);
+            if (ifs->elseBranch) analyzeStmt(ifs->elseBranch, curFunc);
+            break;
+        }
+        case Stmt::Kind::While: {
+            auto ws = std::static_pointer_cast<WhileStmt>(stmt);
+            analyzeExpr(ws->cond, curFunc);
+            analyzeStmt(ws->body, curFunc);
+            break;
+        }
+        case Stmt::Kind::For: {
+            auto fs = std::static_pointer_cast<ForStmt>(stmt);
+            pushScope();
+            if (fs->init) analyzeStmt(fs->init, curFunc);
+            if (fs->cond) analyzeExpr(fs->cond, curFunc);
+            if (fs->step) analyzeExpr(fs->step, curFunc);
+            if (fs->body) analyzeStmt(fs->body, curFunc);
+            popScope();
+            break;
+        }
+        case Stmt::Kind::ForIn: {
+            diag_.error(stmt->loc, "'for (x in y)' is only supported in compile-time metaprogramming functions");
+            break;
+        }
+        case Stmt::Kind::Break:
+        case Stmt::Kind::Continue:
+        case Stmt::Kind::Base:
+            break;
+    }
+}
+
+bool Sema::typesExactMatch(const TypePtr& a, const TypePtr& b) const {
+    if (!a || !b) return false;
+    if (a->kind != b->kind) return false;
+    switch (a->kind) {
+        case Type::Kind::Scalar:
+            // Allow numeric scalar conversions (int/long/char/double/bool) like C++
+            return true;
+        case Type::Kind::Object:
+            return a->obj && b->obj && a->obj->id == b->obj->id;
+        case Type::Kind::Array:
+            return a->arr && b->arr && typesExactMatch(a->arr->elemType, b->arr->elemType);
+        case Type::Kind::Func:
+            return a->fn && b->fn && a->fn->id == b->fn->id;
+        default:
+            return true;
+    }
+}
+
+bool Sema::matchesStructuralPlus(const TypePtr& argType, const TypePtr& paramBaseType) const {
+    if (!argType || !paramBaseType) return false;
+    if (!paramBaseType->isObject()) return typesExactMatch(argType, paramBaseType);
+    ObjectProtoPtr argObj;
+    if (argType->isObject()) argObj = argType->obj;
+    else if (argType->isDynObject()) argObj = argType->dynBaseObj;
+    else return false;
+
+    const auto& baseObj = paramBaseType->obj;
+    for (const auto& bf : baseObj->fields) {
+        if (bf.isStaticMethod) continue;
+        const auto* af = argObj->findField(bf.name);
+        if (!af || !typesExactMatch(af->type, bf.type)) return false;
+    }
+    return true;
+}
+
+bool Sema::funcSignatureCompatible(const FuncProtoPtr& base, const FuncProtoPtr& candidate) const {
+    if (!base || !candidate) return false;
+    if (candidate->params.size() < base->params.size()) return false;
+    // Extra params in candidate must have default values
+    for (size_t i = base->params.size(); i < candidate->params.size(); ++i) {
+        if (!candidate->params[i].defaultExpr && !candidate->params[i].defaultVal.isKnown()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string Sema::extractRootVarName(const ExprPtr& expr) const {
+    if (!expr) return "";
+    if (expr->kind == Expr::Kind::Ident) {
+        return std::static_pointer_cast<IdentExpr>(expr)->name;
+    }
+    if (expr->kind == Expr::Kind::Member) {
+        return extractRootVarName(std::static_pointer_cast<MemberExpr>(expr)->object);
+    }
+    if (expr->kind == Expr::Kind::Index) {
+        return extractRootVarName(std::static_pointer_cast<IndexExpr>(expr)->object);
+    }
+    if (expr->kind == Expr::Kind::Take) {
+        return extractRootVarName(std::static_pointer_cast<TakeExpr>(expr)->operand);
+    }
+    return "";
+}
+
+void Sema::checkCallExclusivity(const std::vector<ExprPtr>& args, const std::vector<ResolvedParam>& params, const SourceLoc& loc) {
+    std::unordered_set<std::string> inoutRoots;
+    std::unordered_set<std::string> allRoots;
+
+    for (size_t i = 0; i < args.size() && i < params.size(); ++i) {
+        std::string root = extractRootVarName(args[i]);
+        if (root.empty()) continue;
+
+        if (params[i].mode == PassMode::Inout) {
+            if (allRoots.count(root) || inoutRoots.count(root)) {
+                diag_.error(loc, "Law of Exclusivity violated: variable '" + root +
+                            "' cannot be aliased with an 'inout' parameter");
+            }
+            // Also check constness
+            if (auto* sym = lookupVar(root)) {
+                if (sym->isConst) {
+                    diag_.error(args[i]->loc, "cannot pass immutable variable '" + root + "' to 'inout' parameter");
+                }
+            }
+            inoutRoots.insert(root);
+        } else {
+            if (inoutRoots.count(root)) {
+                diag_.error(loc, "Law of Exclusivity violated: variable '" + root +
+                            "' cannot be passed as both 'inout' and another argument");
+            }
+        }
+        allRoots.insert(root);
+    }
+}
+
+bool Sema::isAssignableLValue(const ExprPtr& expr, const SourceLoc& loc, bool& isConstErr, bool& isPlusReassignErr) {
+    isConstErr = false;
+    isPlusReassignErr = false;
+    if (!expr) return false;
+    if (expr->kind == Expr::Kind::Ident) {
+        auto id = std::static_pointer_cast<IdentExpr>(expr);
+        if (auto* sym = lookupVar(id->name)) {
+            if (sym->isConst) { isConstErr = true; return false; }
+            if (sym->isStructuralPlus) { isPlusReassignErr = true; return false; }
+            return true;
+        }
+        return false;
+    }
+    if (expr->kind == Expr::Kind::Member || expr->kind == Expr::Kind::Index) {
+        std::string root = extractRootVarName(expr);
+        if (!root.empty()) {
+            if (auto* sym = lookupVar(root)) {
+                if (sym->isConst) { isConstErr = true; return false; }
+            }
+        }
+        return true;
+    }
+    (void)loc;
+    return false;
+}
+
+TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
+    if (!expr) return Type::makeScalar(ScalarKind::Void);
+    TypePtr result;
+
+    switch (expr->kind) {
+        case Expr::Kind::IntLit: {
+            auto il = std::static_pointer_cast<IntLitExpr>(expr);
+            result = Type::makeScalar(il->isLong ? ScalarKind::Long : ScalarKind::Int);
+            break;
+        }
+        case Expr::Kind::DoubleLit:
+            result = Type::makeScalar(ScalarKind::Double);
+            break;
+        case Expr::Kind::CharLit:
+            result = Type::makeScalar(ScalarKind::Char);
+            break;
+        case Expr::Kind::BoolLit:
+            result = Type::makeScalar(ScalarKind::Bool);
+            break;
+        case Expr::Kind::StringLit:
+            result = Type::makeScalar(ScalarKind::String);
+            break;
+        case Expr::Kind::Ident: {
+            auto id = std::static_pointer_cast<IdentExpr>(expr);
+            if (auto* sym = lookupVar(id->name)) {
+                result = sym->type;
+            } else {
+                diag_.error(id->loc, "undeclared identifier '" + id->name + "'");
+                result = Type::makeScalar(ScalarKind::Int);
+            }
+            break;
+        }
+        case Expr::Kind::Unary: {
+            auto ue = std::static_pointer_cast<UnaryExpr>(expr);
+            TypePtr ot = analyzeExpr(ue->operand, curFunc);
+            if (ue->op == UnaryOp::PreInc || ue->op == UnaryOp::PreDec ||
+                ue->op == UnaryOp::PostInc || ue->op == UnaryOp::PostDec) {
+                bool constErr = false, plusErr = false;
+                if (!isAssignableLValue(ue->operand, ue->loc, constErr, plusErr)) {
+                    if (constErr) diag_.error(ue->loc, "cannot increment/decrement immutable 'const' or 'in' value");
+                    else diag_.error(ue->loc, "operand of increment/decrement must be a mutable lvalue");
+                }
+            }
+            if (ue->op == UnaryOp::Not) result = Type::makeScalar(ScalarKind::Bool);
+            else result = ot;
+            break;
+        }
+        case Expr::Kind::Binary: {
+            auto be = std::static_pointer_cast<BinaryExpr>(expr);
+            TypePtr lt = analyzeExpr(be->lhs, curFunc);
+            TypePtr rt = analyzeExpr(be->rhs, curFunc);
+            switch (be->op) {
+                case BinaryOp::Eq: case BinaryOp::Neq:
+                case BinaryOp::Lt: case BinaryOp::Le:
+                case BinaryOp::Gt: case BinaryOp::Ge:
+                case BinaryOp::And: case BinaryOp::Or:
+                    result = Type::makeScalar(ScalarKind::Bool);
+                    break;
+                default:
+                    if ((lt && lt->isScalar() && lt->scalar == ScalarKind::Double) ||
+                        (rt && rt->isScalar() && rt->scalar == ScalarKind::Double)) {
+                        result = Type::makeScalar(ScalarKind::Double);
+                    } else if ((lt && lt->isScalar() && lt->scalar == ScalarKind::Long) ||
+                               (rt && rt->isScalar() && rt->scalar == ScalarKind::Long)) {
+                        result = Type::makeScalar(ScalarKind::Long);
+                    } else {
+                        result = lt ? lt : Type::makeScalar(ScalarKind::Int);
+                    }
+                    break;
+            }
+            break;
+        }
+        case Expr::Kind::Ternary: {
+            auto te = std::static_pointer_cast<TernaryExpr>(expr);
+            analyzeExpr(te->cond, curFunc);
+            TypePtr tt = analyzeExpr(te->thenExpr, curFunc);
+            analyzeExpr(te->elseExpr, curFunc);
+            result = tt;
+            break;
+        }
+        case Expr::Kind::Cast: {
+            auto ce = std::static_pointer_cast<CastExpr>(expr);
+            analyzeExpr(ce->operand, curFunc);
+            if (auto* sym = lookupVar(ce->targetType)) {
+                result = sym->type;
+            } else {
+                diag_.error(ce->loc, "unknown cast target type '" + ce->targetType + "'");
+                result = Type::makeScalar(ScalarKind::Int);
+            }
+            break;
+        }
+        case Expr::Kind::As: {
+            auto ae = std::static_pointer_cast<AsExpr>(expr);
+            TypePtr srcT = analyzeExpr(ae->operand, curFunc);
+            auto* dstSym = lookupVar(ae->targetType);
+            if (!dstSym || !dstSym->type || !dstSym->type->isObject()) {
+                diag_.error(ae->loc, "'as' projection target '" + ae->targetType + "' must be an object prototype");
+                result = Type::makeScalar(ScalarKind::Int);
+            } else {
+                if (!matchesStructuralPlus(srcT, dstSym->type)) {
+                    diag_.error(ae->loc, "cannot project '" + (srcT ? srcT->displayName() : "?") + "' as '" + ae->targetType + "': missing required fields");
+                }
+                result = dstSym->type;
+            }
+            break;
+        }
+        case Expr::Kind::Take: {
+            auto te = std::static_pointer_cast<TakeExpr>(expr);
+            result = analyzeExpr(te->operand, curFunc);
+            break;
+        }
+        case Expr::Kind::Assign: {
+            auto ae = std::static_pointer_cast<AssignExpr>(expr);
+            TypePtr lt = analyzeExpr(ae->target, curFunc);
+            bool constErr = false, plusErr = false;
+            if (!isAssignableLValue(ae->target, ae->loc, constErr, plusErr)) {
+                if (constErr) diag_.error(ae->loc, "cannot assign to immutable 'const' or 'in' value");
+                else if (plusErr) diag_.error(ae->loc, "cannot perform whole-object reassignment on structural 'Type+' parameter (prevents half-slicing)");
+                else diag_.error(ae->loc, "left-hand side of assignment is not assignable");
+            }
+
+            // Dynamic object structural patch assignment: `p = Pos { int z : 10 };`
+            if (lt && lt->isDynObject() && ae->value && ae->value->kind == Expr::Kind::Patch) {
+                auto pe = std::static_pointer_cast<PatchExpr>(ae->value);
+                for (const auto& item : pe->items) {
+                    if (item.value) analyzeExpr(item.value, curFunc);
+                }
+                info_.isDynObjPatch[ae.get()] = true;
+                result = lt;
+                break;
+            }
+
+            // Dynamic function reassignment: `activeFormula = PiercingDebugDamage;`
+            if (lt && lt->isDynFunc()) {
+                if (ae->value && ae->value->kind == Expr::Kind::Func) {
+                    auto fexpr = std::static_pointer_cast<FuncExpr>(ae->value);
+                    auto patched = buildFuncProto(lt->dynBaseFunc, fexpr, lt->dynBaseFunc->name + "_dynpatch", nullptr);
+                    analyzeFuncBody(patched);
+                    lt->dynFuncVariants.push_back(patched);
+                    info_.exprTypes[ae->value.get()] = Type::makeFunc(patched);
+                    info_.isDynFuncAssign[ae.get()] = true;
+                    result = lt;
+                    break;
+                }
+                TypePtr rt = analyzeExpr(ae->value, curFunc);
+                if (rt && rt->isFunc()) {
+                    if (!funcSignatureCompatible(lt->dynBaseFunc, rt->fn)) {
+                        diag_.error(ae->loc, "function '" + rt->fn->name + "' is not signature-compatible with '" + lt->dynBaseFunc->name + "'");
+                    } else {
+                        bool exists = false;
+                        for (const auto& v : lt->dynFuncVariants) {
+                            if (v->id == rt->fn->id) exists = true;
+                        }
+                        if (!exists) lt->dynFuncVariants.push_back(rt->fn);
+                        info_.isDynFuncAssign[ae.get()] = true;
+                    }
+                }
+                result = lt;
+                break;
+            }
+
+            // Object patch reassignment: `p = { x: 0, y: 0 };`
+            if (lt && lt->isObject() && ae->value && ae->value->kind == Expr::Kind::Patch) {
+                auto pe = std::static_pointer_cast<PatchExpr>(ae->value);
+                for (const auto& item : pe->items) {
+                    if (item.value) analyzeExpr(item.value, curFunc);
+                }
+                info_.exprTypes[ae->value.get()] = lt;
+                result = lt;
+                break;
+            }
+
+            TypePtr rt = analyzeExpr(ae->value, curFunc);
+            if (lt && rt && lt->isObject() && rt->isObject() && !typesExactMatch(lt, rt)) {
+                diag_.error(ae->loc, "implicit slicing forbidden: cannot assign '" + rt->displayName() + "' to '" + lt->displayName() + "'");
+            }
+            result = lt;
+            break;
+        }
+        case Expr::Kind::Member: {
+            auto me = std::static_pointer_cast<MemberExpr>(expr);
+            TypePtr objT = analyzeExpr(me->object, curFunc);
+            if (objT && objT->isObject()) {
+                if (const auto* fi = objT->obj->findField(me->member)) {
+                    result = fi->type;
+                } else {
+                    diag_.error(me->loc, "object '" + objT->obj->name + "' has no field '" + me->member + "'");
+                    result = Type::makeScalar(ScalarKind::Int);
+                }
+            } else if (objT && objT->isDynObject()) {
+                info_.isDynObjMember[me.get()] = true;
+                if (objT->dynBaseObj) {
+                    if (const auto* fi = objT->dynBaseObj->findField(me->member)) {
+                        result = fi->type;
+                        break;
+                    }
+                }
+                // Dynamically added field defaults to int32_t in runtime lookup
+                result = Type::makeScalar(ScalarKind::Int);
+            } else {
+                diag_.error(me->loc, "member access '." + me->member + "' on non-object type '" + (objT ? objT->displayName() : "?") + "'");
+                result = Type::makeScalar(ScalarKind::Int);
+            }
+            break;
+        }
+        case Expr::Kind::Index: {
+            auto ie = std::static_pointer_cast<IndexExpr>(expr);
+            TypePtr objT = analyzeExpr(ie->object, curFunc);
+            analyzeExpr(ie->index, curFunc);
+            if (objT && objT->isArray() && objT->arr) {
+                result = objT->arr->elemType;
+            } else {
+                diag_.error(ie->loc, "indexing on non-array type '" + (objT ? objT->displayName() : "?") + "'");
+                result = Type::makeScalar(ScalarKind::Int);
+            }
+            break;
+        }
+        case Expr::Kind::Call: {
+            auto ce = std::static_pointer_cast<CallExpr>(expr);
+            // Check built-ins: print, readInput, assert
+            if (ce->callee->kind == Expr::Kind::Ident) {
+                std::string cname = std::static_pointer_cast<IdentExpr>(ce->callee)->name;
+                if (cname == "print") {
+                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Void);
+                    break;
+                }
+                if (cname == "readInput") {
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Int);
+                    break;
+                }
+                if (cname == "assert") {
+                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Void);
+                    break;
+                }
+            }
+
+            // Check method call: `obj.method(args)`
+            if (ce->callee->kind == Expr::Kind::Member) {
+                auto me = std::static_pointer_cast<MemberExpr>(ce->callee);
+                TypePtr objT = analyzeExpr(me->object, curFunc);
+                if (objT && objT->isObject()) {
+                    const auto* fi = objT->obj->findField(me->member);
+                    if (!fi || !fi->type || !fi->type->isFunc()) {
+                        diag_.error(ce->loc, "'" + me->member + "' is not a callable method on '" + objT->obj->name + "'");
+                        result = Type::makeScalar(ScalarKind::Void);
+                        break;
+                    }
+                    auto methodFn = fi->type->fn;
+                    analyzeFuncBody(methodFn);
+                    info_.resolvedCalls[ce.get()] = methodFn;
+                    info_.isMethodCall[ce.get()] = true;
+
+                    // Desugared args: (self, args...)
+                    std::vector<ExprPtr> fullArgs;
+                    bool hasSelf = (!methodFn->params.empty() && methodFn->params[0].isSelf);
+                    if (hasSelf) fullArgs.push_back(me->object);
+                    for (const auto& a : ce->args) {
+                        analyzeExpr(a, curFunc);
+                        fullArgs.push_back(a);
+                    }
+                    checkCallExclusivity(fullArgs, methodFn->params, ce->loc);
+                    result = methodFn->returnType ? methodFn->returnType : Type::makeScalar(ScalarKind::Void);
+                    break;
+                }
+            }
+
+            // Normal function or DynFunc call
+            TypePtr calleeT = analyzeExpr(ce->callee, curFunc);
+            std::vector<TypePtr> argTypes;
+            for (const auto& a : ce->args) {
+                argTypes.push_back(analyzeExpr(a, curFunc));
+            }
+
+            FuncProtoPtr targetFn;
+            if (calleeT && calleeT->isFunc()) {
+                targetFn = calleeT->fn;
+                info_.resolvedCalls[ce.get()] = targetFn;
+            } else if (calleeT && calleeT->isDynFunc()) {
+                targetFn = calleeT->dynBaseFunc;
+                info_.resolvedCalls[ce.get()] = targetFn;
+                info_.isDynFuncCall[ce.get()] = true;
+            } else {
+                diag_.error(ce->loc, "expression is not callable");
+                result = Type::makeScalar(ScalarKind::Int);
+                break;
+            }
+
+            analyzeFuncBody(targetFn);
+
+            // Check argument count (accounting for defaults)
+            size_t minArgs = 0;
+            for (const auto& p : targetFn->params) {
+                if (!p.defaultExpr && !p.defaultVal.isKnown()) ++minArgs;
+            }
+            if (ce->args.size() < minArgs || ce->args.size() > targetFn->params.size()) {
+                diag_.error(ce->loc, "call to '" + targetFn->name + "' expects " + std::to_string(minArgs) +
+                            ".." + std::to_string(targetFn->params.size()) + " arguments, got " + std::to_string(ce->args.size()));
+            }
+
+            // Check parameter types (exact vs Type+ structural matching)
+            for (size_t i = 0; i < ce->args.size() && i < targetFn->params.size(); ++i) {
+                const auto& p = targetFn->params[i];
+                const auto& at = argTypes[i];
+                if (!p.type || !at) continue;
+                if (p.isStructuralPlus) {
+                    if (!matchesStructuralPlus(at, p.type)) {
+                        diag_.error(ce->args[i]->loc, "argument of type '" + at->displayName() +
+                                    "' does not structurally match '" + p.type->displayName() + "+'");
+                    }
+                } else {
+                    if (!typesExactMatch(at, p.type)) {
+                        diag_.error(ce->args[i]->loc, "argument type mismatch (implicit slicing forbidden): expected '" +
+                                    p.type->displayName() + "', got '" + at->displayName() + "'");
+                    }
+                }
+            }
+
+            checkCallExclusivity(ce->args, targetFn->params, ce->loc);
+            result = targetFn->returnType ? targetFn->returnType : Type::makeScalar(ScalarKind::Void);
+            break;
+        }
+        case Expr::Kind::Patch: {
+            auto pe = std::static_pointer_cast<PatchExpr>(expr);
+            if (!pe->baseProtos.empty()) {
+                auto* sym = lookupVar(pe->baseProtos[0]);
+                if (sym && sym->type && sym->type->isObject()) {
+                    auto derived = applyObjectPatch(sym->type->obj, pe, sym->name + "_patch", false);
+                    for (const auto& item : pe->items) {
+                        if (item.value) analyzeExpr(item.value, curFunc);
+                    }
+                    result = Type::makeObject(registerObject(derived));
+                    break;
+                }
+            }
+            for (const auto& item : pe->items) {
+                if (item.value) analyzeExpr(item.value, curFunc);
+            }
+            result = Type::makeScalar(ScalarKind::Void);
+            break;
+        }
+        case Expr::Kind::ArrayLit: {
+            auto al = std::static_pointer_cast<ArrayLitExpr>(expr);
+            for (const auto& el : al->elements) analyzeExpr(el, curFunc);
+            result = Type::makeScalar(ScalarKind::Void);
+            break;
+        }
+        default:
+            result = Type::makeScalar(ScalarKind::Void);
+            break;
+    }
+
+    info_.exprTypes[expr.get()] = result;
+    return result;
+}
+
+// ==================== Compile-Time Staging Evaluator ====================
+
+ExprPtr Sema::spliceExpr(const ExprPtr& expr, EvalContext& ctx) {
+    if (!expr) return nullptr;
+    switch (expr->kind) {
+        case Expr::Kind::DynamicMember: {
+            auto dm = std::static_pointer_cast<DynamicMemberExpr>(expr);
+            auto obj = spliceExpr(dm->object, ctx);
+            ConstVal fv = evalExprConst(dm->fieldExpr, ctx);
+            if (fv.isString()) {
+                return std::make_shared<MemberExpr>(dm->loc, obj, fv.asString());
+            }
+            ctx.aborted = true;
+            ctx.abortReason = "dynamic field splice did not evaluate to a field name";
+            return expr;
+        }
+        case Expr::Kind::Assign: {
+            auto a = std::static_pointer_cast<AssignExpr>(expr);
+            return std::make_shared<AssignExpr>(a->loc, a->op, spliceExpr(a->target, ctx), spliceExpr(a->value, ctx));
+        }
+        case Expr::Kind::Binary: {
+            auto b = std::static_pointer_cast<BinaryExpr>(expr);
+            return std::make_shared<BinaryExpr>(b->loc, b->op, spliceExpr(b->lhs, ctx), spliceExpr(b->rhs, ctx));
+        }
+        case Expr::Kind::Unary: {
+            auto u = std::static_pointer_cast<UnaryExpr>(expr);
+            return std::make_shared<UnaryExpr>(u->loc, u->op, spliceExpr(u->operand, ctx));
+        }
+        case Expr::Kind::Member: {
+            auto m = std::static_pointer_cast<MemberExpr>(expr);
+            return std::make_shared<MemberExpr>(m->loc, spliceExpr(m->object, ctx), m->member);
+        }
+        case Expr::Kind::Index: {
+            auto i = std::static_pointer_cast<IndexExpr>(expr);
+            return std::make_shared<IndexExpr>(i->loc, spliceExpr(i->object, ctx), spliceExpr(i->index, ctx));
+        }
+        case Expr::Kind::Call: {
+            auto c = std::static_pointer_cast<CallExpr>(expr);
+            std::vector<ExprPtr> newArgs;
+            for (const auto& a : c->args) newArgs.push_back(spliceExpr(a, ctx));
+            return std::make_shared<CallExpr>(c->loc, spliceExpr(c->callee, ctx), std::move(newArgs));
+        }
+        default:
+            return expr;
+    }
+}
+
+StmtPtr Sema::spliceStmt(const StmtPtr& stmt, EvalContext& ctx) {
+    if (!stmt) return nullptr;
+    switch (stmt->kind) {
+        case Stmt::Kind::Expr: {
+            auto es = std::static_pointer_cast<ExprStmt>(stmt);
+            return std::make_shared<ExprStmt>(es->loc, spliceExpr(es->expr, ctx));
+        }
+        case Stmt::Kind::Block: {
+            auto bs = std::static_pointer_cast<BlockStmt>(stmt);
+            std::vector<StmtPtr> out;
+            for (const auto& s : bs->stmts) out.push_back(spliceStmt(s, ctx));
+            return std::make_shared<BlockStmt>(bs->loc, std::move(out));
+        }
+        case Stmt::Kind::Return: {
+            auto rs = std::static_pointer_cast<ReturnStmt>(stmt);
+            return std::make_shared<ReturnStmt>(rs->loc, spliceExpr(rs->value, ctx));
+        }
+        default:
+            return stmt;
+    }
+}
+
+ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
+    ConstVal none;
+    if (!expr || ctx.aborted) return none;
+    if (++ctx.steps > ctx.maxSteps) {
+        ctx.aborted = true;
+        ctx.abortReason = "compile-time evaluation exceeded step budget (" + std::to_string(ctx.maxSteps) + ")";
+        return none;
+    }
+
+    switch (expr->kind) {
+        case Expr::Kind::IntLit: {
+            ConstVal v;
+            v.data = std::static_pointer_cast<IntLitExpr>(expr)->value;
+            return v;
+        }
+        case Expr::Kind::DoubleLit: {
+            ConstVal v;
+            v.data = std::static_pointer_cast<DoubleLitExpr>(expr)->value;
+            return v;
+        }
+        case Expr::Kind::CharLit: {
+            ConstVal v;
+            v.data = int64_t(std::static_pointer_cast<CharLitExpr>(expr)->value);
+            return v;
+        }
+        case Expr::Kind::BoolLit: {
+            ConstVal v;
+            v.data = int64_t(std::static_pointer_cast<BoolLitExpr>(expr)->value ? 1 : 0);
+            return v;
+        }
+        case Expr::Kind::StringLit: {
+            ConstVal v;
+            v.data = std::static_pointer_cast<StringLitExpr>(expr)->value;
+            return v;
+        }
+        case Expr::Kind::Ident: {
+            std::string name = std::static_pointer_cast<IdentExpr>(expr)->name;
+            if (auto* cv = ctx.lookup(name)) return *cv;
+            if (auto* sym = lookupVar(name)) {
+                if ((sym->isConst || sym->isFixed) && sym->constVal.isKnown()) return sym->constVal;
+                if (sym->isPrototypeOnly && sym->type) {
+                    ConstVal v;
+                    v.data = sym->type;
+                    return v;
+                }
+                ctx.aborted = true;
+                ctx.abortReason = "depends on runtime variable '" + name + "'";
+                return none;
+            }
+            ctx.aborted = true;
+            ctx.abortReason = "unknown identifier '" + name + "' during compile-time evaluation";
+            return none;
+        }
+        case Expr::Kind::Unary: {
+            auto ue = std::static_pointer_cast<UnaryExpr>(expr);
+            ConstVal op = evalExprConst(ue->operand, ctx);
+            if (!op.isKnown() || ctx.aborted) return none;
+            ConstVal res;
+            if (op.isInt()) {
+                int64_t x = op.asInt();
+                switch (ue->op) {
+                    case UnaryOp::Neg: res.data = -x; break;
+                    case UnaryOp::Pos: res.data = x; break;
+                    case UnaryOp::Not: res.data = int64_t(x == 0 ? 1 : 0); break;
+                    case UnaryOp::BitNot: res.data = ~x; break;
+                    default: ctx.aborted = true; return none;
+                }
+                return res;
+            }
+            if (op.isDouble()) {
+                double x = op.asDouble();
+                if (ue->op == UnaryOp::Neg) res.data = -x;
+                else if (ue->op == UnaryOp::Pos) res.data = x;
+                else { ctx.aborted = true; return none; }
+                return res;
+            }
+            return none;
+        }
+        case Expr::Kind::Binary: {
+            auto be = std::static_pointer_cast<BinaryExpr>(expr);
+            ConstVal l = evalExprConst(be->lhs, ctx);
+            ConstVal r = evalExprConst(be->rhs, ctx);
+            if (!l.isKnown() || !r.isKnown() || ctx.aborted) return none;
+            ConstVal res;
+            if (l.isInt() && r.isInt()) {
+                int64_t a = l.asInt(), b = r.asInt();
+                switch (be->op) {
+                    case BinaryOp::Add: res.data = a + b; break;
+                    case BinaryOp::Sub: res.data = a - b; break;
+                    case BinaryOp::Mul: res.data = a * b; break;
+                    case BinaryOp::Div: if (b == 0) { ctx.aborted = true; return none; } res.data = a / b; break;
+                    case BinaryOp::Mod: if (b == 0) { ctx.aborted = true; return none; } res.data = a % b; break;
+                    case BinaryOp::Eq: res.data = int64_t(a == b); break;
+                    case BinaryOp::Neq: res.data = int64_t(a != b); break;
+                    case BinaryOp::Lt: res.data = int64_t(a < b); break;
+                    case BinaryOp::Le: res.data = int64_t(a <= b); break;
+                    case BinaryOp::Gt: res.data = int64_t(a > b); break;
+                    case BinaryOp::Ge: res.data = int64_t(a >= b); break;
+                    case BinaryOp::And: res.data = int64_t(a && b); break;
+                    case BinaryOp::Or: res.data = int64_t(a || b); break;
+                    case BinaryOp::BitAnd: res.data = a & b; break;
+                    case BinaryOp::BitOr: res.data = a | b; break;
+                    case BinaryOp::BitXor: res.data = a ^ b; break;
+                    case BinaryOp::Shl: res.data = a << b; break;
+                    case BinaryOp::Shr: res.data = a >> b; break;
+                }
+                return res;
+            }
+            return none;
+        }
+        case Expr::Kind::Member: {
+            auto me = std::static_pointer_cast<MemberExpr>(expr);
+            ConstVal obj = evalExprConst(me->object, ctx);
+            if (obj.isFieldMeta()) {
+                if (me->member == "name") {
+                    ConstVal v;
+                    v.data = obj.asFieldMeta().name;
+                    return v;
+                }
+            }
+            if (obj.isObjectVal()) {
+                auto it = obj.asObjectVal().fields.find(me->member);
+                if (it != obj.asObjectVal().fields.end()) return *it->second;
+            }
+            return none;
+        }
+        case Expr::Kind::StmtValue: {
+            auto sv = std::static_pointer_cast<StmtValueExpr>(expr);
+            StmtListVal sl;
+            for (const auto& s : sv->stmts) {
+                sl.stmts.push_back(spliceStmt(s, ctx));
+            }
+            ConstVal res;
+            res.data = std::move(sl);
+            return res;
+        }
+        case Expr::Kind::Patch: {
+            auto pe = std::static_pointer_cast<PatchExpr>(expr);
+            // Push compile-time frame bindings into a temporary scope so `T` resolves during applyObjectPatch!
+            pushScope();
+            for (const auto& frame : ctx.frames) {
+                for (const auto& [k, v] : frame) {
+                    VarSymbol tmp;
+                    tmp.name = k;
+                    tmp.cName = k;
+                    tmp.isConst = true;
+                    tmp.constVal = v;
+                    if (v.isType()) {
+                        tmp.type = v.asType();
+                        tmp.isPrototypeOnly = true;
+                    } else if (v.isInt()) {
+                        tmp.type = Type::makeScalar(ScalarKind::Int, v);
+                    }
+                    declareVar(std::move(tmp));
+                }
+            }
+
+            ObjectProtoPtr baseObj;
+            if (!pe->baseProtos.empty()) {
+                auto* bsym = lookupVar(pe->baseProtos[0]);
+                if (bsym && bsym->type && bsym->type->isObject()) {
+                    baseObj = bsym->type->obj;
+                }
+            }
+
+            bool isMetaObjectLiteral = (!pe->baseProtos.empty() && pe->baseProtos[0] == "object");
+            if (isMetaObjectLiteral) {
+                auto obj = applyObjectPatch(nullptr, pe, "GenObj_" + std::to_string(nextObjId_), false);
+                // Capture compile-time environment into all methods of this generated object!
+                for (auto& f : obj->fields) {
+                    if (f.type && f.type->isFunc() && f.type->fn) {
+                        for (const auto& frame : ctx.frames) {
+                            for (const auto& [k, v] : frame) {
+                                f.type->fn->capturedEnv[k] = v;
+                            }
+                        }
+                    }
+                }
+                popScope();
+                ConstVal res;
+                res.data = Type::makeObject(registerObject(obj));
+                return res;
+            }
+
+            if (baseObj) {
+                // Value construction of an object at compile time (e.g. `return Pos { x: n, y: 2 };`)
+                ObjectConstVal ov;
+                ov.proto = baseObj;
+                for (const auto& f : baseObj->fields) {
+                    if (!f.isStaticMethod) {
+                        ov.fields[f.name] = std::make_shared<ConstVal>(f.defaultVal);
+                    }
+                }
+                for (const auto& item : pe->items) {
+                    if (item.value) {
+                        ConstVal fv = evalExprConst(item.value, ctx);
+                        if (!fv.isKnown() || ctx.aborted) { popScope(); return none; }
+                        ov.fields[item.name] = std::make_shared<ConstVal>(fv);
+                    }
+                }
+                popScope();
+                ConstVal res;
+                res.data = std::move(ov);
+                return res;
+            }
+
+            popScope();
+            return none;
+        }
+        case Expr::Kind::Call: {
+            auto ce = std::static_pointer_cast<CallExpr>(expr);
+            // Check built-ins with side effects
+            if (ce->callee->kind == Expr::Kind::Ident) {
+                std::string cname = std::static_pointer_cast<IdentExpr>(ce->callee)->name;
+                if (cname == "readInput" || cname == "print") {
+                    ctx.aborted = true;
+                    ctx.abortReason = "call to impure runtime function '" + cname + "'";
+                    return none;
+                }
+            }
+            // Check `ResetFn.body.append(stmt { ... })`
+            if (ce->callee->kind == Expr::Kind::Member) {
+                auto me = std::static_pointer_cast<MemberExpr>(ce->callee);
+                if (me->member == "append" && me->object->kind == Expr::Kind::Member) {
+                    auto slotAccess = std::static_pointer_cast<MemberExpr>(me->object);
+                    if (slotAccess->object->kind == Expr::Kind::Ident) {
+                        std::string fnVar = std::static_pointer_cast<IdentExpr>(slotAccess->object)->name;
+                        std::string slotName = slotAccess->member;
+                        if (auto* cv = ctx.lookup(fnVar)) {
+                            if (cv->isType() && cv->asType()->isFunc() && !ce->args.empty()) {
+                                ConstVal stmtArg = evalExprConst(ce->args[0], ctx);
+                                if (stmtArg.isStmtList()) {
+                                    auto fn = cv->asType()->fn;
+                                    bool found = false;
+                                    for (auto& sl : fn->slots) {
+                                        if (sl.label == slotName) {
+                                            for (const auto& st : stmtArg.asStmtList().stmts) {
+                                                sl.stmts.push_back(st);
+                                            }
+                                            found = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!found) {
+                                        ResolvedSlot rs;
+                                        rs.label = slotName;
+                                        rs.stmts = stmtArg.asStmtList().stmts;
+                                        fn->slots.push_back(std::move(rs));
+                                    }
+                                    fn->rebuildFlattened();
+                                    return none;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Regular compile-time function call
+            ConstVal calleeVal = evalExprConst(ce->callee, ctx);
+            if (!calleeVal.isType() || !calleeVal.asType()->isFunc()) {
+                ctx.aborted = true;
+                return none;
+            }
+            std::vector<ConstVal> argVals;
+            for (const auto& a : ce->args) {
+                ConstVal av = evalExprConst(a, ctx);
+                if (!av.isKnown() || ctx.aborted) return none;
+                argVals.push_back(std::move(av));
+            }
+            return evalFuncCallConst(calleeVal.asType()->fn, argVals, ce->loc, ctx);
+        }
+        default:
+            ctx.aborted = true;
+            return none;
+    }
+}
+
+void Sema::evalStmtConst(const StmtPtr& stmt, EvalContext& ctx) {
+    if (!stmt || ctx.aborted || ctx.hasReturned) return;
+    if (++ctx.steps > ctx.maxSteps) {
+        ctx.aborted = true;
+        ctx.abortReason = "compile-time evaluation exceeded step budget";
+        return;
+    }
+
+    switch (stmt->kind) {
+        case Stmt::Kind::Block:
+            ctx.frames.emplace_back();
+            for (const auto& s : std::static_pointer_cast<BlockStmt>(stmt)->stmts) {
+                evalStmtConst(s, ctx);
+                if (ctx.aborted || ctx.hasReturned) break;
+            }
+            ctx.frames.pop_back();
+            break;
+        case Stmt::Kind::Decl: {
+            auto ds = std::static_pointer_cast<DeclStmt>(stmt);
+            // Inside meta-function: `func ResetFn = (inout Template target) { body: {} };`
+            if (ds->protoNames.size() == 1 && ds->protoNames[0] == "func" &&
+                ds->init && ds->init->kind == Expr::Kind::Func) {
+                // Push frame bindings to scope so `Template` resolves to `Pos3D`!
+                pushScope();
+                for (const auto& frame : ctx.frames) {
+                    for (const auto& [k, v] : frame) {
+                        VarSymbol tmp;
+                        tmp.name = k;
+                        tmp.cName = k;
+                        tmp.isConst = true;
+                        tmp.constVal = v;
+                        if (v.isType()) {
+                            tmp.type = v.asType();
+                            tmp.isPrototypeOnly = true;
+                        }
+                        declareVar(std::move(tmp));
+                    }
+                }
+                auto fn = buildFuncProto(nullptr, std::static_pointer_cast<FuncExpr>(ds->init), ds->name, nullptr);
+                popScope();
+                ConstVal v;
+                v.data = Type::makeFunc(fn);
+                ctx.frames.back()[ds->name] = std::move(v);
+                return;
+            }
+            if (ds->init) {
+                ConstVal v = evalExprConst(ds->init, ctx);
+                if (!ctx.aborted) {
+                    ctx.frames.back()[ds->name] = std::move(v);
+                }
+            }
+            break;
+        }
+        case Stmt::Kind::Expr:
+            evalExprConst(std::static_pointer_cast<ExprStmt>(stmt)->expr, ctx);
+            break;
+        case Stmt::Kind::Return: {
+            auto rs = std::static_pointer_cast<ReturnStmt>(stmt);
+            if (rs->value) {
+                ctx.returnVal = evalExprConst(rs->value, ctx);
+            }
+            ctx.hasReturned = true;
+            break;
+        }
+        case Stmt::Kind::If: {
+            auto ifs = std::static_pointer_cast<IfStmt>(stmt);
+            ConstVal c = evalExprConst(ifs->cond, ctx);
+            if (c.isInt() && !ctx.aborted) {
+                if (c.asInt() != 0) evalStmtConst(ifs->thenBranch, ctx);
+                else if (ifs->elseBranch) evalStmtConst(ifs->elseBranch, ctx);
+            } else {
+                ctx.aborted = true;
+            }
+            break;
+        }
+        case Stmt::Kind::ForIn: {
+            auto fi = std::static_pointer_cast<ForInStmt>(stmt);
+            // Expect `Template.fields`
+            if (fi->iterable && fi->iterable->kind == Expr::Kind::Member) {
+                auto me = std::static_pointer_cast<MemberExpr>(fi->iterable);
+                if (me->member == "fields") {
+                    ConstVal targetVal = evalExprConst(me->object, ctx);
+                    if (targetVal.isType() && targetVal.asType()->isObject()) {
+                        auto obj = targetVal.asType()->obj;
+                        for (const auto& field : obj->fields) {
+                            if (field.isStaticMethod) continue;
+                            ctx.frames.emplace_back();
+                            ConstVal fm;
+                            fm.data = FieldMetaVal{field.name, field.type};
+                            ctx.frames.back()[fi->varName] = std::move(fm);
+                            evalStmtConst(fi->body, ctx);
+                            ctx.frames.pop_back();
+                            if (ctx.aborted || ctx.hasReturned) break;
+                        }
+                        return;
+                    }
+                }
+            }
+            ctx.aborted = true;
+            ctx.abortReason = "invalid iterable in compile-time 'for-in' loop";
+            break;
+        }
+        default:
+            ctx.aborted = true;
+            ctx.abortReason = "unsupported statement in compile-time evaluation";
+            break;
+    }
+}
+
+ConstVal Sema::evalFuncCallConst(const FuncProtoPtr& fn, const std::vector<ConstVal>& argVals,
+                                 const SourceLoc& /*callLoc*/, EvalContext& ctx) {
+    ConstVal none;
+    if (!fn || ctx.aborted) return none;
+    fn->rebuildFlattened();
+
+    bool prevReturned = ctx.hasReturned;
+    ConstVal prevRetVal = ctx.returnVal;
+    ctx.hasReturned = false;
+    ctx.returnVal = ConstVal{};
+
+    ctx.frames.emplace_back();
+    for (size_t i = 0; i < fn->params.size(); ++i) {
+        if (i < argVals.size()) {
+            ctx.frames.back()[fn->params[i].name] = argVals[i];
+        } else if (fn->params[i].defaultVal.isKnown()) {
+            ctx.frames.back()[fn->params[i].name] = fn->params[i].defaultVal;
+        }
+    }
+
+    for (const auto& st : fn->flattenedStmts) {
+        evalStmtConst(st, ctx);
+        if (ctx.aborted || ctx.hasReturned) break;
+    }
+
+    ConstVal result = ctx.returnVal;
+    ctx.frames.pop_back();
+    ctx.hasReturned = prevReturned;
+    ctx.returnVal = prevRetVal;
+    return result;
+}
+
+} // namespace yvpl

@@ -1,0 +1,76 @@
+// Section 9: Complete Proof-of-Concept Example from Value-Driven Paradigm Specification
+
+// 0. Optional immutable aliases for built-in const structural primitives
+const func fn;
+const object obj;
+
+// 1. Base object prototypes with zero-byte static methods
+const obj Pos = {
+    int x : 0,
+    int y : 0,
+
+    const fn translateX = (inout self, int delta) {
+        self.x = self.x + delta;
+    }
+};
+
+const obj Stats = {
+    int hp : 100,
+    int armor : 5
+};
+
+// 2. Composition & prototype patching (implicitly Tier 1; 'fixed' enforces it)
+fixed const (Pos, Stats) Entity = {
+    int z : 0
+};
+
+// 3. Base patchable function using the 'fn' alias
+const fn CalculateDamage = (int raw : 20, in Stats+ target) {
+    setup:    int finalDmg = raw;
+    mitigate: finalDmg = finalDmg - target.armor;
+    clamp:    if (finalDmg < 0) { finalDmg = 0; }
+    finish:   return finalDmg;
+};
+
+// 4. Function patching with slot override, 'base', and hooks
+fixed const CalculateDamage PiercingDebugDamage = (double pierce : 0.5) {
+    mitigate: {
+        base;
+        finalDmg = finalDmg + (int)(target.armor * pierce);
+    }
+    before finish: print(finalDmg);
+};
+
+fn main = () {
+    Entity player = { x: 10, hp: 120 };
+    player.translateX(5); // Zero-byte static method, preserves y, z, hp, armor
+    assert(player.x == 15);
+    assert(player.y == 0);
+    assert(player.z == 0);
+    assert(player.armor == 5);
+
+    // Static Tier 1 stack array
+    const array Int3 = { type: int, len: 3 };
+    Int3 hitHistory = [0, 0, 0];
+
+    // Explicit projection prevents accidental slicing
+    Pos mapMarker = player as Pos;
+    assert(mapMarker.x == 15);
+    assert(mapMarker.y == 0);
+
+    // Implicit runtime fallback: compiler uses a stack tagged union + slot table
+    CalculateDamage activeFormula;
+    if (readInput() == 1) {
+        activeFormula = PiercingDebugDamage;
+    }
+
+    int dmg = activeFormula(40, player);
+    hitHistory[0] = dmg;
+    player.hp = player.hp - dmg;
+
+    bool isDead = !(player.hp > 0);
+    if (isDead) {
+        return -1;
+    }
+    return player.hp;
+};

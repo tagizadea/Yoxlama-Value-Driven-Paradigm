@@ -1,0 +1,63 @@
+// Test 04: Tier 1 Static Arrays, Tier 3 Runtime Arrays, & Generic Vector Container
+
+const func Vector = (in T) {
+    return object {
+        array data : { type: T, len: 0 },
+        int len : 0,
+        int cap : 0,
+
+        const func push = (inout self, T val) {
+            if (self.len == self.cap) {
+                int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+                array next = { type: T, len: next_cap };
+
+                for (int i = 0; i < self.len; ++i) {
+                    next[i] = take self.data[i];
+                }
+
+                self.data = take next;
+                self.cap = next_cap;
+            }
+            self.data[self.len] = take val;
+            ++self.len;
+        }
+    };
+};
+
+fixed const object IntVec = Vector(int);
+
+func main = () {
+    // Tier 1 static stack array
+    const array Int3 = { type: int, len: 3 };
+    Int3 tri = [10, 20, 30];
+    assert(tri[0] == 10);
+    assert(tri[1] == 20);
+    assert(tri[2] == 30);
+
+    // Value copy of Tier 1 stack array
+    Int3 tri2 = tri;
+    tri2[0] = 99;
+    assert(tri[0] == 10);
+    assert(tri2[0] == 99);
+
+    // Tier 3 runtime-sized array
+    int n = 5;
+    array buf = { type: int, len: n };
+    for (int i = 0; i < n; ++i) {
+        buf[i] = i * 10;
+    }
+    assert(buf[4] == 40);
+
+    // Generic Vector(int) container!
+    IntVec nums;
+    for (int i = 1; i <= 10; ++i) {
+        nums.push(i * 10);
+    }
+    assert(nums.len == 10);
+    assert(nums.cap == 16);
+    assert(nums.data[0] == 10);
+    assert(nums.data[9] == 100);
+
+    print("Test 04 PASSED");
+    return 0;
+};

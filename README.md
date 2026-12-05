@@ -1,0 +1,174 @@
+# YVPL & YVPLC
+
+**YVPL** is a proof-of-concept programming language implementing the **Value-Driven Paradigm**, where primitives, objects, arrays, functions, and statements are all plain values created, cloned, patched, and composed with one uniform syntax.
+
+**YVPLC** is the C++20 compiler for YVPL (built with `g++-16` and [Ali's Build System](alis-build-system/README.md)), targeting clean C11 code compiled with `gcc-16` and linked against a tiny C runtime.
+
+See [value_driven_paradigm_specification.md](value_driven_paradigm_specification.md) for the full language specification.
+
+---
+
+## Key Features
+
+- **Unified Prototype Model:** Built-in scalar (`int`, `long`, `char`, `double`, `bool`) and structural (`object`, `array`, `func`, `stmt`) types are `const` root values. Declaring a variable, alias, or subtype uses the same clone-and-patch syntax (`Prototype name;` / `Prototype name = patch;`).
+- **Atomic Scalar Rule:** Scalar primitives cannot be structurally patched, preserving register-level hardware performance.
+- **Prototype Objects & Composition:** Overlay patching (`Pos Pos3D = { int y : 10, int z : 0 };`), field removal (`-y`), and deterministic left-to-right composition (`(Pos, Stats) Entity = { ... };`).
+- **Zero-Byte Static Methods vs. Dynamic Dispatch:** `const func` fields inside objects occupy zero bytes per instance; mutable `func` fields store per-instance swappable function pointers.
+- **Minimal `array` & Generic Containers:** Compile-time lengths lower to flat stack arrays (Tier 1); runtime lengths lower to owned heap blocks (`YvplArray`, Tier 3) with automatic scope cleanup and $O(1)$ `take` moves. Plain functions returning `object` values (e.g. `Vector(int)`) provide generics without template syntax.
+- **Homoiconic Patchable Functions & `stmt` Metaprogramming:** Functions consist of addressable labeled slots supporting overrides, `before`/`after` hooks, `base;` extension, parameter specialization, and first-class `stmt { ... }` construction with `for (field in Template.fields)` and `target.[field.name]` splicing.
+- **Mutable Value Semantics & Safety:** No reference types (`&`/`&&`). Parameter passing modes (`in`, `inout`, `take`) enforce the **Law of Exclusivity** at compile time. Implicit slicing is forbidden; polymorphism uses explicit `as` projection and zero-copy `Type+` structural prefix matching.
+- **Implicit Hybrid Staging + `fixed`:** Pure, bounded operations automatically lower to Tier 1 native C structs/arrays/code, falling back seamlessly to Tier 2/3 runtime dispatch (tagged function thunks, `YvplArray`, and an Interned Shape Transition Graph with 64-byte Small-Buffer Optimization and tombstones). Adding `fixed` guarantees Tier 1 resolution or fails the build.
+
+---
+
+## Requirements
+
+- `g++-16` (C++20) and `gcc-16` (C11) on `PATH`
+- Ali's Build System (`./abs`, included in the repository root)
+
+---
+
+## Building & Testing
+
+```bash
+# Build YVPLC (runs main.abs)
+./abs
+
+# Run the full YVPL test suite (positive + negative compile-error tests)
+./abs test.abs
+
+# Clean build artifacts and ABS cache
+./abs clean.abs
+```
+
+---
+
+## Using YVPLC
+
+```bash
+./build/yvplc <input.yvpl> [options]
+```
+
+| Option | Description |
+| :--- | :--- |
+| `-o <file>` | Output executable path (default: `a.out`) |
+| `--emit-c <file>` | Save generated C11 source to `<file>` |
+| `--c-only` | Emit C source only without invoking `gcc-16` |
+| `--cc <compiler>` | Override C compiler (default: `gcc-16`) |
+| `--runtime <dir>` | Path to the YVPL runtime directory |
+| `--run` | Execute the compiled binary immediately |
+
+### Example
+
+```bash
+./build/yvplc tests/01_poc_complete.yvpl -o build/poc --emit-c build/poc.c
+echo 1 | ./build/poc
+```
+
+---
+
+## Quick Language Example
+
+```c
+const func fn;
+const object obj;
+
+const obj Pos = {
+    int x : 0,
+    int y : 0,
+
+    const fn translateX = (inout self, int delta) {
+        self.x = self.x + delta;
+    }
+};
+
+const obj Stats = {
+    int hp : 100,
+    int armor : 5
+};
+
+fixed const (Pos, Stats) Entity = {
+    int z : 0
+};
+
+const fn CalculateDamage = (int raw : 20, in Stats+ target) {
+    setup:    int finalDmg = raw;
+    mitigate: finalDmg = finalDmg - target.armor;
+    clamp:    if (finalDmg < 0) { finalDmg = 0; }
+    finish:   return finalDmg;
+};
+
+fixed const CalculateDamage PiercingDebugDamage = (double pierce : 0.5) {
+    mitigate: {
+        base;
+        finalDmg = finalDmg + (int)(target.armor * pierce);
+    }
+    before finish: print(finalDmg);
+};
+
+fn main = () {
+    Entity player = { x: 10, hp: 120 };
+    player.translateX(5);
+
+    CalculateDamage activeFormula;
+    if (readInput() == 1) {
+        activeFormula = PiercingDebugDamage;
+    }
+
+    int dmg = activeFormula(40, player);
+    player.hp = player.hp - dmg;
+    return player.hp;
+};
+```
+
+---
+
+## Project Layout
+
+```text
+.
+├── abs                                    # Ali's Build System executable
+├── main.abs                               # Default ABS build script (builds build/yvplc)
+├── test.abs                               # Runs positive & negative YVPL tests
+├── clean.abs                              # Cleans build/ and .abs/
+├── value_driven_paradigm_specification.md # Full language & paradigm specification
+├── include/                               # Compiler C++20 headers
+│   ├── ast.hpp                            # AST definitions (exprs, stmts, patches, slots, hooks)
+│   ├── codegen.hpp                        # C11 code generator interface
+│   ├── diagnostics.hpp                    # Source locations & error/warning engine
+│   ├── lexer.hpp                          # Lexer interface
+│   ├── model.hpp                          # Prototype, Shape, Array, Func, ConstVal & Tier models
+│   ├── parser.hpp                         # Recursive-descent parser interface
+│   ├── sema.hpp                           # Semantic analyzer & compile-time staging evaluator
+│   └── token.hpp                          # Token kinds & Token struct
+├── src/                                   # Compiler C++20 sources
+│   ├── main.cpp                           # CLI driver (yvplc)
+│   ├── lexer.cpp                          # Tokenizer
+│   ├── parser.cpp                         # Parser
+│   ├── sema.cpp                           # Type checking, exclusivity, fixed & metaprogramming evaluator
+│   └── codegen.cpp                        # C11 backend (Tier 1/2/3 lowering)
+├── runtime/                               # Tiny C runtime for Tier 2/3
+│   ├── yvpl_runtime.h                     # Runtime header (YvplArray, YvplShape, YvplDynObj, I/O)
+│   └── yvpl_runtime.c                     # Owned heap arrays, Interned Shape Transition Graph & SBO
+├── tests/                                 # YVPL test suite
+│   ├── 01_poc_complete.yvpl               # Section 9 complete proof-of-concept example
+│   ├── 02_objects_and_methods.yvpl        # Cloning, patching, removal, composition, methods, unary ops
+│   ├── 03_functions_and_hooks.yvpl        # Slot overrides, before/after hooks, base;, specialization
+│   ├── 04_arrays_and_vector.yvpl          # Tier 1/3 arrays & generic Vector(int) container
+│   ├── 05_ownership_and_poly.yvpl         # in/inout/take, swap, Type+ prefix inheritance, as projection
+│   ├── 06_metaprogramming.yvpl            # stmt values, Template.fields, buildReset(Pos3D)
+│   ├── 07_dynamic_tier2_tier3.yvpl        # Runtime shape extension/tombstones & function patching
+│   └── errors/                            # Negative compile-time safety tests
+│       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
+│       ├── err_const_mut.yvpl             # Rejects mutating const values
+│       ├── err_exclusivity.yvpl           # Rejects inout aliasing (swap(p, p))
+│       ├── err_fixed_runtime.yvpl         # Rejects fixed bindings depending on runtime state
+│       ├── err_implicit_slicing.yvpl      # Rejects implicit object slicing
+│       └── err_plus_reassign.yvpl         # Rejects whole-object reassignment of Type+ params
+└── vscode_ext/                            # VS Code syntax highlighting extension for .yvpl
+    ├── package.json                       # Extension manifest
+    ├── language-configuration.json        # Comments, brackets & indentation rules
+    ├── README.md                          # Local installation instructions
+    └── syntaxes/
+        └── yvpl.tmLanguage.json           # TextMate syntax grammar
+```

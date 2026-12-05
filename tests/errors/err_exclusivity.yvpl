@@ -1,0 +1,11 @@
+object Pos = { int x : 0, int y : 0 };
+func swap = (inout Pos a, inout Pos b) {
+    Pos temp = take a;
+    a = take b;
+    b = take temp;
+};
+func main = () {
+    Pos p = { x: 1, y: 2 };
+    swap(p, p);
+    return 0;
+};

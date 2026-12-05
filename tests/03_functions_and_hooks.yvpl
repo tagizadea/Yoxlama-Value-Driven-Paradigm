@@ -1,0 +1,39 @@
+// Test 03: Functions, Slot Overrides, Aspect Hooks (before/after), base;, Parameter Specialization
+
+func Attack = (int dmg : 10) {
+    setup:  int total = dmg;
+    scale:  total = total * 1;
+    finish: return total;
+};
+
+Attack CritAttack = (int mult : 2) {
+    scale: total = total * mult;
+};
+
+Attack DebugAttack = {
+    after  setup:  assert(total >= 0);
+    before finish: print("DebugAttack total: ", total);
+};
+
+Attack ArmoredAttack = (int armor : 3) {
+    scale: {
+        base;
+        total = total - armor;
+    }
+};
+
+Attack HeavyHit = (int dmg : 50) {};
+
+func main = () {
+    assert(Attack() == 10);
+    assert(Attack(15) == 15);
+    assert(CritAttack(10, 3) == 30);
+    assert(CritAttack(10) == 20);
+    assert(DebugAttack(25) == 25);
+    assert(ArmoredAttack(10) == 7);
+    assert(ArmoredAttack(10, 4) == 6);
+    assert(HeavyHit() == 50);
+
+    print("Test 03 PASSED");
+    return 0;
+};
