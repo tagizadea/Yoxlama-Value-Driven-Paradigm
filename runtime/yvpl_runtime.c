@@ -263,20 +263,3 @@ void yvpl_dyn_remove(YvplDynObj* obj, const char* name) {
 bool yvpl_dyn_has_field(const YvplDynObj* obj, const char* name) {
     return yvpl_shape_lookup(obj->shape, name, NULL);
 }
-
-// ==================== Built-in I/O & Assertions ====================
-
-int32_t yvpl_read_input(void) {
-    int32_t val = 0;
-    if (scanf("%d", &val) != 1) {
-        return 0;
-    }
-    return val;
-}
-
-void yvpl_assert_fn(bool cond, const char* expr_str, int line) {
-    if (!cond) {
-        fprintf(stderr, "YVPL assertion failed at line %d: %s\n", line, expr_str ? expr_str : "");
-        exit(1);
-    }
-}

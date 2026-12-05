@@ -1,3 +1,4 @@
+#include <io.yvpl>
 object Pos = { int x : 0, int y : 0 };
 Pos Pos3D = { int z : 0 };
 func draw2D = (in Pos p) { print(p.x, p.y); };

@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // Test 07: Dynamic Tier 2/3 Runtime Fallback (Shape Transition Graph, Tombstones, Runtime Function Patching)
 
 object Pos = {

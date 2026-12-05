@@ -249,6 +249,24 @@ StmtPtr Parser::parseStmt() {
         expect(TokenKind::Semicolon, "expected ';' after 'base'");
         return std::make_shared<BaseStmt>(loc);
     }
+    if (match(TokenKind::KwC)) {
+        auto tok = previous();
+        match(TokenKind::Semicolon); // optional trailing semicolon
+        return std::make_shared<InlineCStmt>(tok.loc, tok.text);
+    }
+    if (match(TokenKind::KwAsm)) {
+        auto tok = previous();
+        if (!tok.text.empty()) {
+            match(TokenKind::Semicolon);
+            return std::make_shared<InlineAsmStmt>(tok.loc, tok.text);
+        }
+        // C++-style `asm("nop");`
+        expect(TokenKind::LParen, "expected '(' or '{' after 'asm'");
+        std::string asmStr = expect(TokenKind::StringLit, "expected assembly string literal").text;
+        expect(TokenKind::RParen, "expected ')' after asm string");
+        expect(TokenKind::Semicolon, "expected ';' after asm statement");
+        return std::make_shared<InlineAsmStmt>(tok.loc, "\"" + asmStr + "\"");
+    }
     if (isDeclStart()) {
         return parseDeclStmt(true);
     }

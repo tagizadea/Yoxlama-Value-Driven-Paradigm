@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic Ordered Set (sorted contiguous array + binary search)
 
 const func Set = (in T) {

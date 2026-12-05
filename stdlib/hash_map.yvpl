@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic Open-Addressing HashMap (linear probing + tombstones)
 // States: 0 = empty, 1 = occupied, 2 = tombstone
 

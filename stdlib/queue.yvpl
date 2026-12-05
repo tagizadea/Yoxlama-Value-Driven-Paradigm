@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic Circular-Buffer FIFO Queue
 
 const func Queue = (in T) {

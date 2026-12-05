@@ -1,4 +1,17 @@
 // YVPL Standard Library: Dynamic String (backed by owned array of char)
+#include <io.yvpl>
+
+const func cstrLen = (cstr s) {
+    int n = 0;
+    c { n = s ? (int32_t)strlen(s) : 0; }
+    return n;
+};
+
+const func cstrAt = (cstr s, int i) {
+    char ch = '\0';
+    c { ch = (s && i >= 0) ? s[i] : '\0'; }
+    return ch;
+};
 
 const object String = {
     array data : { type: char, len: 0 },
@@ -31,7 +44,7 @@ const object String = {
     },
 
     const func appendCstr = (inout self, cstr s) {
-        int n = __cstr_len(s);
+        int n = cstrLen(s);
         if (self.len + n > self.cap) {
             int next_cap = (self.cap == 0) ? 16 : self.cap;
             while (next_cap < self.len + n) {
@@ -40,7 +53,7 @@ const object String = {
             self.reserve(next_cap);
         }
         for (int i = 0; i < n; ++i) {
-            self.data[self.len] = __cstr_at(s, i);
+            self.data[self.len] = cstrAt(s, i);
             ++self.len;
         }
     },
@@ -95,10 +108,10 @@ const object String = {
     },
 
     const func equalsCstr = (in self, cstr s) {
-        int n = __cstr_len(s);
+        int n = cstrLen(s);
         if (self.len != n) { return false; }
         for (int i = 0; i < n; ++i) {
-            if (self.data[i] != __cstr_at(s, i)) { return false; }
+            if (self.data[i] != cstrAt(s, i)) { return false; }
         }
         return true;
     },
@@ -122,8 +135,15 @@ const object String = {
         }
     },
 
+    const func writeSelf = (in self) {
+        c {
+            if (self->data.ptr && self->len > 0) fwrite(self->data.ptr, 1, (size_t)self->len, stdout);
+        }
+    },
+
     const func println = (in self) {
-        __print_chars(self.data, self.len);
+        self.writeSelf();
+        println();
     },
 
     // C++-style operator overloads

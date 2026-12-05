@@ -61,6 +61,8 @@ run_pos_test("07_dynamic_tier2_tier3_in1", "tests/07_dynamic_tier2_tier3.yvpl", 
 run_pos_test("08_stdlib_containers", "tests/08_stdlib_containers.yvpl", false, "", 0)
 run_pos_test("09_stdlib_math_and_string", "tests/09_stdlib_math_and_string.yvpl", false, "", 0)
 run_pos_test("10_operator_overloading", "tests/10_operator_overloading.yvpl", false, "", 0)
+run_pos_test("11_inline_c_and_asm", "tests/11_inline_c_and_asm.yvpl", false, "", 0)
+run_pos_test("12_generic_io_and_overloads", "tests/12_generic_io_and_overloads.yvpl", true, "'42 3.5'", 0)
 
 print("=== Running Negative Compile-Error Tests ===", endl)
 run_err_test("err_atomic_scalar", "tests/errors/err_atomic_scalar.yvpl")

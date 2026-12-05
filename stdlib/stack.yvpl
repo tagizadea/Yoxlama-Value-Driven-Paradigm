@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic LIFO Stack
 
 const func Stack = (in T) {

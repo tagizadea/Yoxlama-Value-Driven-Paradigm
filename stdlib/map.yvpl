@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic Ordered Map (sorted contiguous arrays + binary search)
 
 const func Map = (in K, in V) {

@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic Circular-Buffer Double-Ended Queue (Deque)
 
 const func Deque = (in T) {

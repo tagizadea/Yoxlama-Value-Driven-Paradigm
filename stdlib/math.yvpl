@@ -38,53 +38,75 @@ const func lcm = (int a, int b) {
     return abs((a / gcd(a, b)) * b);
 };
 
-// Floating-point math
-const func absD = (double x) {
+// Floating-point overloads (same names as integer math!)
+const func abs = (double x) {
     return (x < 0.0) ? -x : x;
 };
 
-const func minD = (double a, double b) {
+const func min = (double a, double b) {
     return (a < b) ? a : b;
 };
 
-const func maxD = (double a, double b) {
+const func max = (double a, double b) {
     return (a > b) ? a : b;
 };
 
-const func clampD = (double v, double lo, double hi) {
+const func clamp = (double v, double lo, double hi) {
     if (v < lo) { return lo; }
     if (v > hi) { return hi; }
     return v;
 };
 
+// Legacy aliases
+const func absD = (double x) { return abs(x); };
+const func minD = (double a, double b) { return min(a, b); };
+const func maxD = (double a, double b) { return max(a, b); };
+const func clampD = (double v, double lo, double hi) { return clamp(v, lo, hi); };
+
 const func sqrt = (double x) {
-    return __sqrt(x);
+    double res = 0.0;
+    c { res = sqrt(x); }
+    return res;
 };
 
 const func pow = (double b, double e) {
-    return __pow(b, e);
+    double res = 0.0;
+    c { res = pow(b, e); }
+    return res;
 };
 
 const func floor = (double x) {
-    return __floor(x);
+    double res = 0.0;
+    c { res = floor(x); }
+    return res;
 };
 
 const func ceil = (double x) {
-    return __ceil(x);
+    double res = 0.0;
+    c { res = ceil(x); }
+    return res;
 };
 
 const func round = (double x) {
-    return __round(x);
+    double res = 0.0;
+    c { res = round(x); }
+    return res;
 };
 
 const func sin = (double x) {
-    return __sin(x);
+    double res = 0.0;
+    c { res = sin(x); }
+    return res;
 };
 
 const func cos = (double x) {
-    return __cos(x);
+    double res = 0.0;
+    c { res = cos(x); }
+    return res;
 };
 
 const func log = (double x) {
-    return __log(x);
+    double res = 0.0;
+    c { res = log(x); }
+    return res;
 };

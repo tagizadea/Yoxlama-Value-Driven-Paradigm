@@ -550,6 +550,18 @@ void CCodeGen::emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc) {
             emitIndent();
             out_ << "continue;\n";
             break;
+        case Stmt::Kind::InlineC: {
+            auto ic = std::static_pointer_cast<InlineCStmt>(stmt);
+            emitIndent();
+            out_ << "{ " << ic->code << " }\n";
+            break;
+        }
+        case Stmt::Kind::InlineAsm: {
+            auto ia = std::static_pointer_cast<InlineAsmStmt>(stmt);
+            emitIndent();
+            out_ << "__asm__ volatile (" << ia->code << ");\n";
+            break;
+        }
         default:
             break;
     }
@@ -976,48 +988,48 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
         }
         case Expr::Kind::Call: {
             auto ce = std::static_pointer_cast<CallExpr>(expr);
-            // Built-ins
+            // Variadic print(...) lowered directly to stdlib/io.yvpl `write(...)` + `println()`
+            // Supports scalars, objects with `writeSelf`, and automatic reflection over any user object's fields!
             if (sema_.isBuiltinCall.count(ce.get())) {
-                std::string cname = std::static_pointer_cast<IdentExpr>(ce->callee)->name;
-                if (cname == "readInput") return "yvpl_read_input()";
-                if (cname == "assert") {
-                    std::string cond = ce->args.empty() ? "true" : emitExpr(ce->args[0], curFunc);
-                    return "yvpl_assert_fn(" + cond + ", \"assert\", " + std::to_string(ce->loc.line) + ")";
-                }
-                if (cname == "__sqrt" && ce->args.size() == 1) return "yvpl_sqrt(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__pow" && ce->args.size() == 2) return "yvpl_pow(" + emitExpr(ce->args[0], curFunc) + ", " + emitExpr(ce->args[1], curFunc) + ")";
-                if (cname == "__floor" && ce->args.size() == 1) return "yvpl_floor(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__ceil" && ce->args.size() == 1) return "yvpl_ceil(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__round" && ce->args.size() == 1) return "yvpl_round(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__sin" && ce->args.size() == 1) return "yvpl_sin(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__cos" && ce->args.size() == 1) return "yvpl_cos(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__log" && ce->args.size() == 1) return "yvpl_log(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__cstr_len" && ce->args.size() == 1) return "yvpl_cstr_len(" + emitExpr(ce->args[0], curFunc) + ")";
-                if (cname == "__cstr_at" && ce->args.size() == 2) return "yvpl_cstr_at(" + emitExpr(ce->args[0], curFunc) + ", " + emitExpr(ce->args[1], curFunc) + ")";
-                if (cname == "__print_chars" && ce->args.size() == 2) return "yvpl_print_chars(" + emitExpr(ce->args[0], curFunc) + ", " + emitExpr(ce->args[1], curFunc) + ")";
-                if (cname == "print") {
+                auto tIt = sema_.printCallTargets.find(ce.get());
+                auto nlIt = sema_.printNewlineTarget.find(ce.get());
+                if (tIt != sema_.printCallTargets.end() && nlIt != sema_.printNewlineTarget.end()) {
                     std::ostringstream ss;
                     ss << "(";
-                    for (size_t i = 0; i < ce->args.size(); ++i) {
+                    for (size_t i = 0; i < ce->args.size() && i < tIt->second.size(); ++i) {
                         if (i > 0) ss << ", ";
-                        auto at = sema_.exprTypes.find(ce->args[i].get());
-                        std::string a = emitExpr(ce->args[i], curFunc);
-                        if (at != sema_.exprTypes.end() && at->second && at->second->isScalar()) {
-                            switch (at->second->scalar) {
-                                case ScalarKind::Int: ss << "yvpl_print_i32(" << a << ")"; break;
-                                case ScalarKind::Long: ss << "yvpl_print_i64(" << a << ")"; break;
-                                case ScalarKind::Double: ss << "yvpl_print_f64(" << a << ")"; break;
-                                case ScalarKind::Bool: ss << "yvpl_print_bool(" << a << ")"; break;
-                                case ScalarKind::Char: ss << "yvpl_print_char(" << a << ")"; break;
-                                case ScalarKind::String: ss << "yvpl_print_str(" << a << ")"; break;
-                                default: ss << "yvpl_print_i32(" << a << ")"; break;
+                        auto fn = tIt->second[i];
+                        auto atIt = sema_.exprTypes.find(ce->args[i].get());
+                        TypePtr at = (atIt != sema_.exprTypes.end()) ? atIt->second : nullptr;
+
+                        if (fn && at && at->isObject()) {
+                            // Object with `writeSelf(in self)` (e.g. String)
+                            ss << fn->cName << "(" << emitArgForParam(ce->args[i], fn->params[0], curFunc) << ")";
+                        } else if (!fn && at && at->isObject() && at->obj) {
+                            // Automatic object reflection printing: `{ field1: val1, field2: val2 }`
+                            auto wsIt = sema_.printWriteStrTarget.find(ce.get());
+                            auto swIt = sema_.printScalarWriters.find(ce.get());
+                            std::string wsC = (wsIt != sema_.printWriteStrTarget.end() && wsIt->second) ? wsIt->second->cName : "";
+                            std::string objExpr = emitExpr(ce->args[i], curFunc);
+                            ss << wsC << "(\"{ \")";
+                            bool firstF = true;
+                            for (const auto& f : at->obj->fields) {
+                                if (f.isStaticMethod) continue;
+                                if (!f.type || !f.type->isScalar()) continue;
+                                if (!firstF) ss << ", " << wsC << "(\", \")";
+                                ss << ", " << wsC << "(\"" << f.name << ": \")";
+                                if (swIt != sema_.printScalarWriters.end() && swIt->second.count(f.type->scalar)) {
+                                    ss << ", " << swIt->second.at(f.type->scalar)->cName << "((" << objExpr << ")." << f.name << ")";
+                                }
+                                firstF = false;
                             }
-                        } else {
-                            ss << "yvpl_print_i32(" << a << ")";
+                            ss << ", " << wsC << "(\" }\")";
+                        } else if (fn) {
+                            ss << fn->cName << "(" << emitExpr(ce->args[i], curFunc) << ")";
                         }
                     }
                     if (!ce->args.empty()) ss << ", ";
-                    ss << "yvpl_println())";
+                    ss << nlIt->second->cName << "())";
                     return ss.str();
                 }
             }

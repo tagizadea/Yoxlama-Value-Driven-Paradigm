@@ -303,6 +303,7 @@ struct VarSymbol {
     Tier tier = Tier::Tier1_Static;
     ConstVal constVal;
     bool isPrototypeOnly = false; // true for pure type/prototype declarations with no runtime storage needed
+    std::vector<FuncProtoPtr> funcOverloads; // exact-match function overloads (when multiple funcs share a name)
 };
 
 // Annotations attached to AST nodes by Sema for CodeGen
@@ -324,6 +325,12 @@ struct SemaInfo {
     std::unordered_map<const AssignExpr*, FuncProtoPtr> assignOp;
     std::unordered_map<const BinaryExpr*, FuncProtoPtr> binaryOp;
     std::unordered_map<const IndexExpr*, FuncProtoPtr> indexOp;
+
+    // Variadic print(...) resolved to stdlib/io.yvpl write(...) functions
+    std::unordered_map<const CallExpr*, std::vector<FuncProtoPtr>> printCallTargets;
+    std::unordered_map<const CallExpr*, FuncProtoPtr> printNewlineTarget;
+    std::unordered_map<const CallExpr*, FuncProtoPtr> printWriteStrTarget;
+    std::unordered_map<const CallExpr*, std::unordered_map<ScalarKind, FuncProtoPtr>> printScalarWriters;
 
     // All concrete types/functions discovered during compilation (in emission order)
     std::vector<ObjectProtoPtr> allObjects;

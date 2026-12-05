@@ -66,7 +66,21 @@ VarSymbol* Sema::lookupVar(const std::string& name) {
 }
 
 VarSymbol& Sema::declareVar(VarSymbol sym) {
-    auto& s = scopes_.back().vars[sym.name];
+    auto& curMap = scopes_.back().vars;
+    auto it = curMap.find(sym.name);
+    if (it != curMap.end() &&
+        it->second.type && it->second.type->isFunc() && it->second.type->fn &&
+        sym.type && sym.type->isFunc() && sym.type->fn) {
+        if (it->second.funcOverloads.empty()) {
+            it->second.funcOverloads.push_back(it->second.type->fn);
+        }
+        it->second.funcOverloads.push_back(sym.type->fn);
+        return it->second;
+    }
+    if (sym.type && sym.type->isFunc() && sym.type->fn && sym.funcOverloads.empty()) {
+        sym.funcOverloads.push_back(sym.type->fn);
+    }
+    auto& s = curMap[sym.name];
     s = std::move(sym);
     return s;
 }
@@ -983,8 +997,139 @@ void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
         case Stmt::Kind::Break:
         case Stmt::Kind::Continue:
         case Stmt::Kind::Base:
+        case Stmt::Kind::InlineC:
+        case Stmt::Kind::InlineAsm:
             break;
     }
+}
+
+bool Sema::typesStrictEqual(const TypePtr& a, const TypePtr& b) const {
+    if (!a || !b) return false;
+    if (a->kind != b->kind) return false;
+    switch (a->kind) {
+        case Type::Kind::Scalar: return a->scalar == b->scalar;
+        case Type::Kind::Object: return a->obj && b->obj && a->obj->id == b->obj->id;
+        case Type::Kind::Array:  return a->arr && b->arr && typesStrictEqual(a->arr->elemType, b->arr->elemType);
+        case Type::Kind::Func:   return a->fn && b->fn && a->fn->id == b->fn->id;
+        default: return true;
+    }
+}
+
+FuncProtoPtr Sema::resolveOverload(const VarSymbol* sym, const std::vector<TypePtr>& argTypes) const {
+    if (!sym) return nullptr;
+    if (sym->funcOverloads.size() <= 1) {
+        return (sym->type && sym->type->isFunc()) ? sym->type->fn : nullptr;
+    }
+    // Pass 1: strict exact type match
+    for (const auto& fn : sym->funcOverloads) {
+        if (argTypes.size() > fn->params.size()) continue;
+        size_t minArgs = 0;
+        for (const auto& p : fn->params) if (!p.defaultExpr && !p.defaultVal.isKnown()) ++minArgs;
+        if (argTypes.size() < minArgs) continue;
+        bool ok = true;
+        for (size_t i = 0; i < argTypes.size(); ++i) {
+            if (!fn->params[i].type || !typesStrictEqual(argTypes[i], fn->params[i].type)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return fn;
+    }
+    // Pass 2: relaxed match (numeric promotions / Type+)
+    for (const auto& fn : sym->funcOverloads) {
+        if (argTypes.size() > fn->params.size()) continue;
+        size_t minArgs = 0;
+        for (const auto& p : fn->params) if (!p.defaultExpr && !p.defaultVal.isKnown()) ++minArgs;
+        if (argTypes.size() < minArgs) continue;
+        bool ok = true;
+        for (size_t i = 0; i < argTypes.size(); ++i) {
+            if (!fn->params[i].type) { ok = false; break; }
+            if (fn->params[i].isStructuralPlus) {
+                if (!matchesStructuralPlus(argTypes[i], fn->params[i].type)) { ok = false; break; }
+            } else if (!typesExactMatch(argTypes[i], fn->params[i].type)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return fn;
+    }
+    return sym->funcOverloads.front();
+}
+
+std::vector<StmtPtr> Sema::pruneCompileTimeBranches(const std::vector<StmtPtr>& stmts, EvalContext& ctx) {
+    std::vector<StmtPtr> out;
+    for (const auto& st : stmts) {
+        if (!st) continue;
+        if (st->kind == Stmt::Kind::If) {
+            auto ifs = std::static_pointer_cast<IfStmt>(st);
+            EvalContext probe = ctx;
+            ConstVal cv = evalExprConst(ifs->cond, probe);
+            if (cv.isInt() && !probe.aborted) {
+                if (cv.asInt() != 0) {
+                    if (ifs->thenBranch) {
+                        if (ifs->thenBranch->kind == Stmt::Kind::Block) {
+                            auto sub = pruneCompileTimeBranches(std::static_pointer_cast<BlockStmt>(ifs->thenBranch)->stmts, ctx);
+                            for (auto& s : sub) out.push_back(std::move(s));
+                        } else {
+                            out.push_back(ifs->thenBranch);
+                        }
+                    }
+                } else if (ifs->elseBranch) {
+                    if (ifs->elseBranch->kind == Stmt::Kind::Block) {
+                        auto sub = pruneCompileTimeBranches(std::static_pointer_cast<BlockStmt>(ifs->elseBranch)->stmts, ctx);
+                        for (auto& s : sub) out.push_back(std::move(s));
+                    } else {
+                        out.push_back(ifs->elseBranch);
+                    }
+                }
+                continue;
+            }
+        } else if (st->kind == Stmt::Kind::Block) {
+            auto blk = std::static_pointer_cast<BlockStmt>(st);
+            out.push_back(std::make_shared<BlockStmt>(blk->loc, pruneCompileTimeBranches(blk->stmts, ctx)));
+            continue;
+        }
+        out.push_back(st);
+    }
+    return out;
+}
+
+FuncProtoPtr Sema::specializeGenericFunc(const FuncProtoPtr& genFn, const std::vector<ExprPtr>& args, const SourceLoc& loc) {
+    genFn->rebuildFlattened();
+    EvalContext ctx;
+    ctx.frames.emplace_back();
+
+    auto spec = std::make_shared<FuncProto>();
+    spec->name = genFn->name;
+    spec->capturedEnv = genFn->capturedEnv;
+
+    std::string suffix;
+    for (size_t i = 0; i < genFn->params.size() && i < args.size(); ++i) {
+        if (genFn->params[i].type && genFn->params[i].type->kind == Type::Kind::Meta) {
+            EvalContext probe;
+            ConstVal av = evalExprConst(args[i], probe);
+            if (!av.isKnown() || probe.aborted) {
+                diag_.error(loc, "generic parameter '" + genFn->params[i].name + "' requires a compile-time value");
+                return genFn;
+            }
+            ctx.frames.back()[genFn->params[i].name] = av;
+            spec->capturedEnv[genFn->params[i].name] = av;
+            if (av.isType()) suffix += "_" + av.asType()->displayName();
+        } else {
+            spec->params.push_back(genFn->params[i]);
+        }
+    }
+
+    spec->name = genFn->name + suffix;
+    ResolvedSlot rs;
+    rs.label = "body";
+    rs.stmts = pruneCompileTimeBranches(genFn->flattenedStmts, ctx);
+    spec->slots.push_back(std::move(rs));
+    spec->rebuildFlattened();
+    spec->isGenericMeta = false;
+    spec = registerFunc(spec);
+    analyzeFuncBody(spec);
+    return spec;
 }
 
 bool Sema::typesExactMatch(const TypePtr& a, const TypePtr& b) const {
@@ -1405,49 +1550,57 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
         }
         case Expr::Kind::Call: {
             auto ce = std::static_pointer_cast<CallExpr>(expr);
-            // Check built-ins: print, readInput, assert
+            // Variadic print(...) desugars directly to stdlib/io.yvpl `write(...)` + `println()`
+            // Also supports printing Strings (via writeSelf) and arbitrary user objects (via field reflection!)
             if (ce->callee->kind == Expr::Kind::Ident) {
                 std::string cname = std::static_pointer_cast<IdentExpr>(ce->callee)->name;
                 if (cname == "print") {
-                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    auto* nlSym = lookupVar("println");
+                    auto* writeSym = lookupVar("write");
+                    if (!nlSym || !nlSym->type || !nlSym->type->isFunc() || !writeSym) {
+                        diag_.error(ce->loc, "'print' requires '#include <io.yvpl>'");
+                        result = Type::makeScalar(ScalarKind::Void);
+                        break;
+                    }
+                    auto strWrite = resolveOverload(writeSym, {Type::makeScalar(ScalarKind::String)});
+                    if (strWrite) {
+                        analyzeFuncBody(strWrite);
+                        info_.printWriteStrTarget[ce.get()] = strWrite;
+                    }
+                    // Pre-register scalar writers for reflecting over object fields
+                    for (ScalarKind sk : {ScalarKind::Int, ScalarKind::Long, ScalarKind::Double, ScalarKind::Bool, ScalarKind::Char, ScalarKind::String}) {
+                        if (auto wf = resolveOverload(writeSym, {Type::makeScalar(sk)})) {
+                            analyzeFuncBody(wf);
+                            info_.printScalarWriters[ce.get()][sk] = wf;
+                        }
+                    }
+
+                    std::vector<FuncProtoPtr> targets;
+                    for (const auto& a : ce->args) {
+                        TypePtr at = analyzeExpr(a, curFunc);
+                        if (at && at->isObject() && at->obj) {
+                            if (const auto* ws = at->obj->findField("writeSelf")) {
+                                if (ws->type && ws->type->isFunc() && ws->type->fn) {
+                                    analyzeFuncBody(ws->type->fn);
+                                    targets.push_back(ws->type->fn);
+                                    continue;
+                                }
+                            }
+                            targets.push_back(nullptr); // signal object reflection printing in codegen!
+                            continue;
+                        }
+                        auto wf = resolveOverload(writeSym, {at ? at : Type::makeScalar(ScalarKind::Int)});
+                        if (!wf) {
+                            diag_.error(a->loc, "no matching 'write' overload in '<io.yvpl>' for type '" + (at ? at->displayName() : "?") + "'");
+                        } else {
+                            analyzeFuncBody(wf);
+                            targets.push_back(wf);
+                        }
+                    }
+                    analyzeFuncBody(nlSym->type->fn);
                     info_.isBuiltinCall[ce.get()] = true;
-                    result = Type::makeScalar(ScalarKind::Void);
-                    break;
-                }
-                if (cname == "readInput") {
-                    info_.isBuiltinCall[ce.get()] = true;
-                    result = Type::makeScalar(ScalarKind::Int);
-                    break;
-                }
-                if (cname == "assert") {
-                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
-                    info_.isBuiltinCall[ce.get()] = true;
-                    result = Type::makeScalar(ScalarKind::Void);
-                    break;
-                }
-                if (cname == "__sqrt" || cname == "__pow" || cname == "__floor" ||
-                    cname == "__ceil" || cname == "__round" || cname == "__sin" ||
-                    cname == "__cos" || cname == "__log") {
-                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
-                    info_.isBuiltinCall[ce.get()] = true;
-                    result = Type::makeScalar(ScalarKind::Double);
-                    break;
-                }
-                if (cname == "__cstr_len") {
-                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
-                    info_.isBuiltinCall[ce.get()] = true;
-                    result = Type::makeScalar(ScalarKind::Int);
-                    break;
-                }
-                if (cname == "__cstr_at") {
-                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
-                    info_.isBuiltinCall[ce.get()] = true;
-                    result = Type::makeScalar(ScalarKind::Char);
-                    break;
-                }
-                if (cname == "__print_chars") {
-                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
-                    info_.isBuiltinCall[ce.get()] = true;
+                    info_.printCallTargets[ce.get()] = std::move(targets);
+                    info_.printNewlineTarget[ce.get()] = nlSym->type->fn;
                     result = Type::makeScalar(ScalarKind::Void);
                     break;
                 }
@@ -1483,7 +1636,7 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 }
             }
 
-            // Normal function or DynFunc call
+            // Normal function or DynFunc call (with overload resolution & generic specialization)
             TypePtr calleeT = analyzeExpr(ce->callee, curFunc);
             std::vector<TypePtr> argTypes;
             for (const auto& a : ce->args) {
@@ -1492,7 +1645,20 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
 
             FuncProtoPtr targetFn;
             if (calleeT && calleeT->isFunc()) {
-                targetFn = calleeT->fn;
+                if (ce->callee->kind == Expr::Kind::Ident) {
+                    auto* sym = lookupVar(std::static_pointer_cast<IdentExpr>(ce->callee)->name);
+                    targetFn = resolveOverload(sym, argTypes);
+                }
+                if (!targetFn) targetFn = calleeT->fn;
+
+                // If calling a generic function with compile-time type args (e.g. `read(int)`), specialize it!
+                if (targetFn->isGenericMeta) {
+                    targetFn = specializeGenericFunc(targetFn, ce->args, ce->loc);
+                    info_.resolvedCalls[ce.get()] = targetFn;
+                    result = targetFn->returnType ? targetFn->returnType : Type::makeScalar(ScalarKind::Void);
+                    break;
+                }
+
                 info_.resolvedCalls[ce.get()] = targetFn;
             } else if (calleeT && calleeT->isDynFunc()) {
                 targetFn = calleeT->dynBaseFunc;
@@ -1754,6 +1920,10 @@ ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
             ConstVal r = evalExprConst(be->rhs, ctx);
             if (!l.isKnown() || !r.isKnown() || ctx.aborted) return none;
             ConstVal res;
+            if (l.isType() && r.isType()) {
+                if (be->op == BinaryOp::Eq) { res.data = int64_t(typesStrictEqual(l.asType(), r.asType()) ? 1 : 0); return res; }
+                if (be->op == BinaryOp::Neq) { res.data = int64_t(typesStrictEqual(l.asType(), r.asType()) ? 0 : 1); return res; }
+            }
             if (l.isInt() && r.isInt()) {
                 int64_t a = l.asInt(), b = r.asInt();
                 switch (be->op) {
@@ -2050,6 +2220,11 @@ void Sema::evalStmtConst(const StmtPtr& stmt, EvalContext& ctx) {
             ctx.abortReason = "invalid iterable in compile-time 'for-in' loop";
             break;
         }
+        case Stmt::Kind::InlineC:
+        case Stmt::Kind::InlineAsm:
+            ctx.aborted = true;
+            ctx.abortReason = "inline 'c'/'asm' block has runtime side effects";
+            break;
         default:
             ctx.aborted = true;
             ctx.abortReason = "unsupported statement in compile-time evaluation";

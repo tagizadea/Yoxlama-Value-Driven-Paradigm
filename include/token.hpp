@@ -28,6 +28,8 @@ enum class TokenKind {
     KwAfter,
     KwBase,
     KwStmt,
+    KwC,
+    KwAsm,
     KwReturn,
     KwIf,
     KwElse,
@@ -110,6 +112,8 @@ inline const char* tokenKindName(TokenKind k) {
         case TokenKind::KwAfter: return "'after'";
         case TokenKind::KwBase: return "'base'";
         case TokenKind::KwStmt: return "'stmt'";
+        case TokenKind::KwC: return "'c'";
+        case TokenKind::KwAsm: return "'asm'";
         case TokenKind::KwReturn: return "'return'";
         case TokenKind::KwIf: return "'if'";
         case TokenKind::KwElse: return "'else'";

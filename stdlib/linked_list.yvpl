@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // YVPL Standard Library: Generic Arena-Backed Singly Linked List
 
 const func LinkedList = (in T) {

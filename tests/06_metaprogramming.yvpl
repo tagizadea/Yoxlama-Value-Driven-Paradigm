@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // Test 06: Homoiconic Metaprogramming (stmt values, Template.fields, buildReset)
 
 object Pos3D = {

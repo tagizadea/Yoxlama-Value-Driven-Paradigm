@@ -156,6 +156,7 @@ fn main = () {
 │   └── codegen.cpp                        # C11 backend (Tier 1/2/3 lowering)
 ├── stdlib/                                # YVPL Standard Library (#include <...>)
 │   ├── std.yvpl                           # Umbrella header including all stdlib modules
+│   ├── io.yvpl                            # Overloaded write, print(any), generic read(T), assert (via c {})
 │   ├── math.yvpl                          # abs, min, max, clamp, sqrt, pow, floor, ceil, sin, cos, log, gcd, lcm
 │   ├── string.yvpl                        # Dynamic String (backed by owned array of char)
 │   ├── pair.yvpl                          # Generic Pair(A, B) & Optional(T)
@@ -183,6 +184,8 @@ fn main = () {
 │   ├── 08_stdlib_containers.yvpl          # All stdlib generic containers via #include <std.yvpl>
 │   ├── 09_stdlib_math_and_string.yvpl     # Stdlib math functions & dynamic String
 │   ├── 10_operator_overloading.yvpl       # C++-style operator overloading (String, Vector, Map, Vec2)
+│   ├── 11_inline_c_and_asm.yvpl           # Inline c { ... } and asm("...") / asm { ... } blocks
+│   ├── 12_generic_io_and_overloads.yvpl   # Generic read(T), overloaded write/math, print(String & object)
 │   └── errors/                            # Negative compile-time safety tests
 │       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
 │       ├── err_const_mut.yvpl             # Rejects mutating const values

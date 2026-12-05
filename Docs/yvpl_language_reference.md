@@ -420,7 +420,8 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 
 | Header | Exports |
 | :--- | :--- |
-| `<math.yvpl>` | `PI`, `E`, `abs`, `min`, `max`, `clamp`, `gcd`, `lcm`, `absD`, `minD`, `maxD`, `clampD`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `log` |
+| `<io.yvpl>` | Overloaded `write(...)`, `println()`, variadic `print(...)` (scalars, `String`, and auto-reflected user `object`s), generic `read(T)` (`read(int)`, `read(double)`, `read(long)`, `read(char)`), `readInput()`, `assert(cond)` |
+| `<math.yvpl>` | `PI`, `E`, overloaded `abs`, `min`, `max`, `clamp` (both `int` & `double`), `gcd`, `lcm`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `log` |
 | `<string.yvpl>` | `String` (`pushChar`, `popChar`, `appendCstr`, `append`, `setCstr`, `at`, `set`, `size`, `empty`, `clear`, `equals`, `equalsCstr`, `findChar`, `reverse`, `println`) |
 | `<pair.yvpl>` | `Pair(A, B)`, `Optional(T)` (`set`, `reset`, `hasValue`, `get`, `valueOr`) |
 | `<vector.yvpl>` | `Vector(T)` (`push`, `pop`, `get`, `set`, `front`, `back`, `contains`, `reserve`, `size`, `empty`, `clear`) |
@@ -437,7 +438,25 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 
 ---
 
-## 12. Built-in Functions & Entry Point
+## 12. Inline `c { ... }` & `asm` Interop
+
+YVPL provides first-class inline C and assembly statements so low-level I/O, math, OS calls, and hardware instructions live in library code rather than compiler built-ins:
+
+```c
+// Inline C block (accesses YVPL variables directly)
+double res = 0.0;
+c { res = sqrt(x); }
+
+// Inline assembly (C++-style string or GCC extended asm block)
+asm("nop");
+asm { "nop" }
+```
+
+Inline `c { ... }` and `asm` blocks are treated as impure by the compile-time evaluator, so `fixed` contracts still reject any binding that calls them.
+
+---
+
+## 13. Entry Point (`main`)
 
 | Built-in | Signature / Behavior |
 | :--- | :--- |

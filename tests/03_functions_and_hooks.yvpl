@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // Test 03: Functions, Slot Overrides, Aspect Hooks (before/after), base;, Parameter Specialization
 
 func Attack = (int dmg : 10) {

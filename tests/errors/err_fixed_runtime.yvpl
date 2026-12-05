@@ -1,3 +1,4 @@
+#include <io.yvpl>
 func main = () {
     fixed int x = readInput();
     return x;

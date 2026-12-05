@@ -1,0 +1,25 @@
+// Test 11: Inline `c { ... }` and `asm { ... }` / `asm("...")`
+#include <io.yvpl>
+
+func main = () {
+    // 1. Inline C block mutating YVPL variables directly
+    int a = 10;
+    int b = 32;
+    int sum = 0;
+    c {
+        sum = a + b;
+    }
+    assert(sum == 42);
+
+    // 2. Inline ASM (C++-style `asm("nop");` and block `asm { "nop" }`)
+    asm("nop");
+    asm { "nop" }
+
+    // 3. Using stdlib/io.yvpl overloaded `write` directly
+    write("Inline C & ASM sum = ");
+    write(sum);
+    println();
+
+    print("Test 11 (Inline C & ASM) PASSED");
+    return 0;
+};

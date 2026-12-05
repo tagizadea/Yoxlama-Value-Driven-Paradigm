@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // Test 05: Ownership (in/inout/take), Polymorphism (Type+ Prefix Inheritance), & Explicit Projection (as)
 
 object Pos = {

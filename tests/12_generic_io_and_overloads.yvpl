@@ -1,0 +1,37 @@
+// Test 12: Generic `read(T)`, Overloaded `write` & Math, `print(String)`, and Auto `print(object)`
+#include <std.yvpl>
+
+object Player = {
+    int x : 15,
+    int y : 20,
+    int hp : 100
+};
+
+func main = () {
+    // 1. Generic type-dispatch `read(T)`
+    int n = read(int);
+    double d = read(double);
+    assert(n == 42);
+    assert(abs(d - 3.5) < 0.001);
+
+    // 2. Overloaded math functions (same names for int & double!)
+    assert(min(10, 3) == 3);
+    assert(min(1.5, 2.5) == 1.5);
+    assert(max(10, 3) == 10);
+    assert(max(1.5, 2.5) == 2.5);
+    assert(abs(-7) == 7);
+    assert(abs(-2.25) == 2.25);
+    assert(clamp(15, 0, 10) == 10);
+    assert(clamp(1.5, 0.0, 1.0) == 1.0);
+
+    // 3. Direct `print(String)` via `writeSelf`
+    String greeting = "Hello from Value-Driven IO!";
+    print("String: ", greeting);
+
+    // 4. Automatic object printing via field reflection!
+    Player p = { x: 15, y: 20, hp: 100 };
+    print("Player: ", p);
+
+    print("Test 12 (Generic IO & Overloads) PASSED");
+    return 0;
+};

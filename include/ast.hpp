@@ -253,7 +253,9 @@ struct Stmt {
         ForIn,
         Break,
         Continue,
-        Base
+        Base,
+        InlineC,
+        InlineAsm
     };
     Kind kind;
     SourceLoc loc;
@@ -327,6 +329,16 @@ struct ContinueStmt : Stmt {
 
 struct BaseStmt : Stmt {
     explicit BaseStmt(SourceLoc l) : Stmt(Kind::Base, std::move(l)) {}
+};
+
+struct InlineCStmt : Stmt {
+    std::string code;
+    InlineCStmt(SourceLoc l, std::string c) : Stmt(Kind::InlineC, std::move(l)), code(std::move(c)) {}
+};
+
+struct InlineAsmStmt : Stmt {
+    std::string code;
+    InlineAsmStmt(SourceLoc l, std::string c) : Stmt(Kind::InlineAsm, std::move(l)), code(std::move(c)) {}
 };
 
 struct Program {

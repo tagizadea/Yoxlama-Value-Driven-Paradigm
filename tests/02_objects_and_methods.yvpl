@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // Test 02: Objects, Cloning, Overlay Patching, Field Removal, Composition, Static vs Mutable Methods, Unary Ops
 
 object Pos = {

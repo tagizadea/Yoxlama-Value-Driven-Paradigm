@@ -1,3 +1,4 @@
+#include <io.yvpl>
 // Section 9: Complete Proof-of-Concept Example from Value-Driven Paradigm Specification
 
 // 0. Optional immutable aliases for built-in const structural primitives
