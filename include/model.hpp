@@ -317,6 +317,7 @@ struct SemaInfo {
     std::unordered_map<const AssignExpr*, bool> isDynObjPatch;
     std::unordered_map<const AssignExpr*, bool> isDynFuncAssign;
     std::unordered_map<const MemberExpr*, bool> isDynObjMember;
+    std::unordered_map<const ForInStmt*, std::vector<StmtPtr>> unrolledForIn;
 
     // All concrete types/functions discovered during compilation (in emission order)
     std::vector<ObjectProtoPtr> allObjects;

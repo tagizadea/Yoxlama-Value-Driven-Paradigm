@@ -945,7 +945,30 @@ void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
             break;
         }
         case Stmt::Kind::ForIn: {
-            diag_.error(stmt->loc, "'for (x in y)' is only supported in compile-time metaprogramming functions");
+            auto fi = std::static_pointer_cast<ForInStmt>(stmt);
+            if (fi->iterable && fi->iterable->kind == Expr::Kind::Member) {
+                auto me = std::static_pointer_cast<MemberExpr>(fi->iterable);
+                if (me->member == "fields") {
+                    TypePtr objT = analyzeExpr(me->object, curFunc);
+                    if (objT && objT->isObject() && objT->obj) {
+                        std::vector<StmtPtr> unrolled;
+                        for (const auto& field : objT->obj->fields) {
+                            if (field.isStaticMethod) continue;
+                            EvalContext ctx;
+                            ctx.frames.emplace_back();
+                            ConstVal fm;
+                            fm.data = FieldMetaVal{field.name, field.type};
+                            ctx.frames.back()[fi->varName] = std::move(fm);
+                            StmtPtr spliced = spliceStmt(fi->body, ctx);
+                            analyzeStmt(spliced, curFunc);
+                            unrolled.push_back(std::move(spliced));
+                        }
+                        info_.unrolledForIn[fi.get()] = std::move(unrolled);
+                        break;
+                    }
+                }
+            }
+            diag_.error(stmt->loc, "'for (x in y)' requires '<object>.fields' with a statically known object layout");
             break;
         }
         case Stmt::Kind::Break:
@@ -1491,6 +1514,12 @@ ExprPtr Sema::spliceExpr(const ExprPtr& expr, EvalContext& ctx) {
         }
         case Expr::Kind::Member: {
             auto m = std::static_pointer_cast<MemberExpr>(expr);
+            if (m->member == "name") {
+                ConstVal ov = evalExprConst(m->object, ctx);
+                if (ov.isFieldMeta()) {
+                    return std::make_shared<StringLitExpr>(m->loc, ov.asFieldMeta().name);
+                }
+            }
             return std::make_shared<MemberExpr>(m->loc, spliceExpr(m->object, ctx), m->member);
         }
         case Expr::Kind::Index: {
@@ -1524,6 +1553,18 @@ StmtPtr Sema::spliceStmt(const StmtPtr& stmt, EvalContext& ctx) {
         case Stmt::Kind::Return: {
             auto rs = std::static_pointer_cast<ReturnStmt>(stmt);
             return std::make_shared<ReturnStmt>(rs->loc, spliceExpr(rs->value, ctx));
+        }
+        case Stmt::Kind::Decl: {
+            auto ds = std::static_pointer_cast<DeclStmt>(stmt);
+            return std::make_shared<DeclStmt>(ds->loc, ds->isConst, ds->isFixed, ds->protoNames, ds->name, spliceExpr(ds->init, ctx));
+        }
+        case Stmt::Kind::If: {
+            auto ifs = std::static_pointer_cast<IfStmt>(stmt);
+            return std::make_shared<IfStmt>(ifs->loc, spliceExpr(ifs->cond, ctx), spliceStmt(ifs->thenBranch, ctx), spliceStmt(ifs->elseBranch, ctx));
+        }
+        case Stmt::Kind::While: {
+            auto ws = std::static_pointer_cast<WhileStmt>(stmt);
+            return std::make_shared<WhileStmt>(ws->loc, spliceExpr(ws->cond, ctx), spliceStmt(ws->body, ctx));
         }
         default:
             return stmt;

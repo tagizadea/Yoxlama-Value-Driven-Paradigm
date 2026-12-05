@@ -522,6 +522,16 @@ void CCodeGen::emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc) {
             out_ << "}\n";
             break;
         }
+        case Stmt::Kind::ForIn: {
+            auto fi = std::static_pointer_cast<ForInStmt>(stmt);
+            auto it = sema_.unrolledForIn.find(fi.get());
+            if (it != sema_.unrolledForIn.end()) {
+                for (const auto& s : it->second) {
+                    emitStmt(s, curFunc);
+                }
+            }
+            break;
+        }
         case Stmt::Kind::Break:
             emitIndent();
             out_ << "break;\n";
