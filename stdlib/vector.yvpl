@@ -1,0 +1,73 @@
+// YVPL Standard Library: Generic Dynamic Array (Vector)
+
+const func Vector = (in T) {
+    return object {
+        array data : { type: T, len: 0 },
+        int len : 0,
+        int cap : 0,
+
+        const func reserve = (inout self, int new_cap) {
+            if (new_cap <= self.cap) { return; }
+            array next = { type: T, len: new_cap };
+            for (int i = 0; i < self.len; ++i) {
+                next[i] = take self.data[i];
+            }
+            self.data = take next;
+            self.cap = new_cap;
+        },
+
+        const func push = (inout self, T val) {
+            if (self.len == self.cap) {
+                int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+                self.reserve(next_cap);
+            }
+            self.data[self.len] = take val;
+            ++self.len;
+        },
+
+        const func pop = (inout self) {
+            assert(self.len > 0);
+            --self.len;
+            return take self.data[self.len];
+        },
+
+        const func get = (in self, int idx) {
+            assert(idx >= 0 && idx < self.len);
+            return self.data[idx];
+        },
+
+        const func set = (inout self, int idx, T val) {
+            assert(idx >= 0 && idx < self.len);
+            self.data[idx] = take val;
+        },
+
+        const func front = (in self) {
+            assert(self.len > 0);
+            return self.data[0];
+        },
+
+        const func back = (in self) {
+            assert(self.len > 0);
+            return self.data[self.len - 1];
+        },
+
+        const func contains = (in self, T val) {
+            for (int i = 0; i < self.len; ++i) {
+                if (self.data[i] == val) { return true; }
+            }
+            return false;
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.len = 0;
+        }
+    };
+};

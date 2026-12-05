@@ -1,0 +1,108 @@
+// YVPL Standard Library: Generic Ordered Map (sorted contiguous arrays + binary search)
+
+const func Map = (in K, in V) {
+    return object {
+        array keys : { type: K, len: 0 },
+        array vals : { type: V, len: 0 },
+        int len : 0,
+        int cap : 0,
+
+        const func grow = (inout self) {
+            int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+            array nk = { type: K, len: next_cap };
+            array nv = { type: V, len: next_cap };
+            for (int i = 0; i < self.len; ++i) {
+                nk[i] = take self.keys[i];
+                nv[i] = take self.vals[i];
+            }
+            self.keys = take nk;
+            self.vals = take nv;
+            self.cap  = next_cap;
+        },
+
+        // Binary search lower_bound: first index with keys[i] >= key
+        const func lowerBound = (in self, K key) {
+            int lo = 0;
+            int hi = self.len;
+            while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (self.keys[mid] < key) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            return lo;
+        },
+
+        const func put = (inout self, K key, V val) {
+            int pos = self.lowerBound(key);
+            if (pos < self.len && self.keys[pos] == key) {
+                self.vals[pos] = take val;
+                return;
+            }
+            if (self.len == self.cap) { self.grow(); }
+            for (int i = self.len; i > pos; --i) {
+                self.keys[i] = take self.keys[i - 1];
+                self.vals[i] = take self.vals[i - 1];
+            }
+            self.keys[pos] = take key;
+            self.vals[pos] = take val;
+            ++self.len;
+        },
+
+        const func has = (in self, K key) {
+            int pos = self.lowerBound(key);
+            return pos < self.len && self.keys[pos] == key;
+        },
+
+        const func get = (in self, K key) {
+            int pos = self.lowerBound(key);
+            assert(pos < self.len && self.keys[pos] == key);
+            return self.vals[pos];
+        },
+
+        const func remove = (inout self, K key) {
+            int pos = self.lowerBound(key);
+            if (pos >= self.len || self.keys[pos] != key) { return false; }
+            for (int i = pos; i < self.len - 1; ++i) {
+                self.keys[i] = take self.keys[i + 1];
+                self.vals[i] = take self.vals[i + 1];
+            }
+            --self.len;
+            return true;
+        },
+
+        const func minKey = (in self) {
+            assert(self.len > 0);
+            return self.keys[0];
+        },
+
+        const func maxKey = (in self) {
+            assert(self.len > 0);
+            return self.keys[self.len - 1];
+        },
+
+        const func keyAt = (in self, int idx) {
+            assert(idx >= 0 && idx < self.len);
+            return self.keys[idx];
+        },
+
+        const func valAt = (in self, int idx) {
+            assert(idx >= 0 && idx < self.len);
+            return self.vals[idx];
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.len = 0;
+        }
+    };
+};

@@ -1,0 +1,84 @@
+// YVPL Standard Library: Generic Arena-Backed Singly Linked List
+
+const func LinkedList = (in T) {
+    return object {
+        array vals  : { type: T, len: 0 },
+        array nexts : { type: int, len: 0 },
+        int head  : -1,
+        int len   : 0,
+        int count : 0,
+        int cap   : 0,
+
+        const func grow = (inout self) {
+            int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+            array new_vals  = { type: T, len: next_cap };
+            array new_nexts = { type: int, len: next_cap };
+            for (int i = 0; i < self.count; ++i) {
+                new_vals[i]  = take self.vals[i];
+                new_nexts[i] = self.nexts[i];
+            }
+            self.vals  = take new_vals;
+            self.nexts = take new_nexts;
+            self.cap   = next_cap;
+        },
+
+        const func pushFront = (inout self, T val) {
+            if (self.count == self.cap) { self.grow(); }
+            int idx = self.count;
+            self.vals[idx]  = take val;
+            self.nexts[idx] = self.head;
+            self.head = idx;
+            ++self.count;
+            ++self.len;
+        },
+
+        const func pushBack = (inout self, T val) {
+            if (self.count == self.cap) { self.grow(); }
+            int idx = self.count;
+            self.vals[idx]  = take val;
+            self.nexts[idx] = -1;
+            ++self.count;
+            if (self.head == -1) {
+                self.head = idx;
+            } else {
+                int cur = self.head;
+                while (self.nexts[cur] != -1) {
+                    cur = self.nexts[cur];
+                }
+                self.nexts[cur] = idx;
+            }
+            ++self.len;
+        },
+
+        const func popFront = (inout self) {
+            assert(self.head != -1);
+            int old_head = self.head;
+            self.head = self.nexts[old_head];
+            --self.len;
+            return self.vals[old_head];
+        },
+
+        const func get = (in self, int pos) {
+            assert(pos >= 0 && pos < self.len);
+            int cur = self.head;
+            for (int i = 0; i < pos; ++i) {
+                cur = self.nexts[cur];
+            }
+            return self.vals[cur];
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.head = -1;
+            self.len = 0;
+            self.count = 0;
+        }
+    };
+};

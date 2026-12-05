@@ -1,0 +1,43 @@
+// Test 09: Standard Library Math & String via #include
+#include <math.yvpl>
+#include <string.yvpl>
+
+func main = () {
+    // Math functions
+    assert(min(10, 3) == 3);
+    assert(max(10, 3) == 10);
+    assert(abs(-42) == 42);
+    assert(clamp(15, 0, 10) == 10);
+    assert(clamp(-5, 0, 10) == 0);
+    assert(gcd(48, 18) == 6);
+    assert(lcm(4, 6) == 12);
+
+    assert(absD(sqrt(16.0) - 4.0) < 0.0001);
+    assert(absD(pow(2.0, 10.0) - 1024.0) < 0.0001);
+    assert(floor(3.9) == 3.0);
+    assert(ceil(3.1) == 4.0);
+    assert(minD(1.5, 2.5) == 1.5);
+    assert(maxD(1.5, 2.5) == 2.5);
+
+    // String
+    String s;
+    s.appendCstr("Hello");
+    s.pushChar(' ');
+    s.appendCstr("YVPL!");
+    assert(s.size() == 11);
+    assert(s.equalsCstr("Hello YVPL!"));
+    assert(s.findChar('Y') == 6);
+    s.println();
+
+    String s2;
+    s2.setCstr("abc");
+    s2.reverse();
+    assert(s2.equalsCstr("cba"));
+
+    String s3;
+    s3.append(s2);
+    assert(s3.equals(s2));
+
+    print("Test 09 (Math & String) PASSED");
+    return 0;
+};

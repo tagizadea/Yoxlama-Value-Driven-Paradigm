@@ -1,0 +1,117 @@
+// Test 08: Standard Library Generic Containers via #include <std.yvpl>
+#include <std.yvpl>
+
+fixed const object IntVec     = Vector(int);
+fixed const object IntStack   = Stack(int);
+fixed const object IntQueue   = Queue(int);
+fixed const object IntDeque   = Deque(int);
+fixed const object IntList    = LinkedList(int);
+fixed const object MaxHeap    = PriorityQueue(int);
+fixed const object MinHeap    = MinPriorityQueue(int);
+fixed const object IntHashMap = HashMap(int, int);
+fixed const object IntMap     = Map(int, int);
+fixed const object IntHashSet = HashSet(int);
+fixed const object IntSet     = Set(int);
+fixed const object IntPair    = Pair(int, double);
+fixed const object OptInt     = Optional(int);
+
+func main = () {
+    // 1. Vector
+    IntVec v;
+    v.push(10); v.push(20); v.push(30);
+    assert(v.size() == 3);
+    assert(v.front() == 10 && v.back() == 30);
+    assert(v.contains(20) && !v.contains(99));
+    assert(v.pop() == 30 && v.size() == 2);
+
+    // 2. Stack
+    IntStack st;
+    st.push(1); st.push(2); st.push(3);
+    assert(st.top() == 3);
+    assert(st.pop() == 3 && st.pop() == 2 && st.pop() == 1);
+    assert(st.empty());
+
+    // 3. Queue
+    IntQueue q;
+    q.push(10); q.push(20); q.push(30); q.push(40); q.push(50);
+    assert(q.front() == 10 && q.back() == 50);
+    assert(q.pop() == 10 && q.pop() == 20);
+    assert(q.size() == 3 && q.front() == 30);
+
+    // 4. Deque
+    IntDeque dq;
+    dq.pushBack(2);
+    dq.pushFront(1);
+    dq.pushBack(3);
+    dq.pushFront(0);
+    // [0, 1, 2, 3]
+    assert(dq.size() == 4);
+    assert(dq.get(0) == 0 && dq.get(3) == 3);
+    assert(dq.popFront() == 0 && dq.popBack() == 3);
+    assert(dq.front() == 1 && dq.back() == 2);
+
+    // 5. LinkedList
+    IntList ll;
+    ll.pushBack(20);
+    ll.pushFront(10);
+    ll.pushBack(30);
+    assert(ll.size() == 3 && ll.get(0) == 10 && ll.get(2) == 30);
+    assert(ll.popFront() == 10 && ll.size() == 2);
+
+    // 6. PriorityQueue (Max-Heap & Min-Heap)
+    MaxHeap pq;
+    pq.push(5); pq.push(20); pq.push(1); pq.push(15); pq.push(30);
+    assert(pq.top() == 30);
+    assert(pq.pop() == 30 && pq.pop() == 20 && pq.pop() == 15);
+
+    MinHeap mpq;
+    mpq.push(5); mpq.push(20); mpq.push(1); mpq.push(15);
+    assert(mpq.top() == 1);
+    assert(mpq.pop() == 1 && mpq.pop() == 5);
+
+    // 7. HashMap (with rehashing & tombstones)
+    IntHashMap hm;
+    for (int i = 0; i < 20; ++i) {
+        hm.put(i * 7, i * 100);
+    }
+    assert(hm.size() == 20);
+    assert(hm.has(14) && hm.get(14) == 200);
+    hm.put(14, 999);
+    assert(hm.get(14) == 999 && hm.size() == 20);
+    assert(hm.remove(14) && !hm.has(14) && hm.size() == 19);
+
+    // 8. Ordered Map
+    IntMap om;
+    om.put(30, 300); om.put(10, 100); om.put(20, 200);
+    assert(om.size() == 3);
+    assert(om.minKey() == 10 && om.maxKey() == 30);
+    assert(om.keyAt(1) == 20 && om.valAt(1) == 200);
+    assert(om.remove(20) && !om.has(20) && om.size() == 2);
+
+    // 9. HashSet
+    IntHashSet hs;
+    assert(hs.insert(42));
+    assert(!hs.insert(42));
+    assert(hs.insert(100));
+    assert(hs.has(42) && hs.has(100) && hs.size() == 2);
+    assert(hs.remove(42) && !hs.has(42) && hs.size() == 1);
+
+    // 10. Ordered Set
+    IntSet os;
+    os.insert(50); os.insert(10); os.insert(30); os.insert(10);
+    assert(os.size() == 3);
+    assert(os.minVal() == 10 && os.at(1) == 30 && os.maxVal() == 50);
+    assert(os.remove(30) && !os.has(30));
+
+    // 11. Pair & Optional
+    IntPair p = { first: 7, second: 3.5 };
+    assert(p.first == 7 && p.second > 3.4);
+
+    OptInt opt;
+    assert(!opt.hasValue() && opt.valueOr(-1) == -1);
+    opt.set(77);
+    assert(opt.hasValue() && opt.get() == 77 && opt.valueOr(-1) == 77);
+
+    print("Test 08 (All Stdlib Containers) PASSED");
+    return 0;
+};

@@ -28,6 +28,8 @@ Sema::Sema(DiagnosticEngine& diag) : diag_(diag) {
     addScalar("char", ScalarKind::Char, zeroInt);
     addScalar("double", ScalarKind::Double, zeroDbl);
     addScalar("bool", ScalarKind::Bool, zeroInt);
+    ConstVal emptyStr; emptyStr.data = std::string("");
+    addScalar("cstr", ScalarKind::String, emptyStr);
 
     // Register built-in `const` root structural primitives
     auto addRoot = [&](const std::string& name, Type::Kind tk) {
@@ -416,6 +418,8 @@ FuncProtoPtr Sema::buildFuncProto(const FuncProtoPtr& base, const std::shared_pt
                 // Generic/meta parameter like `in T`
                 fn->isGenericMeta = true;
                 rp.type = Type::makeRoot(Type::Kind::Meta);
+            } else if (fn->ownerObj && pd.typeName == fn->ownerObj->name) {
+                rp.type = Type::makeObject(fn->ownerObj);
             } else {
                 auto* tsym = lookupVar(pd.typeName);
                 if (!tsym || !tsym->type) {
@@ -1305,6 +1309,32 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                     break;
                 }
                 if (cname == "assert") {
+                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Void);
+                    break;
+                }
+                if (cname == "__sqrt" || cname == "__pow" || cname == "__floor" ||
+                    cname == "__ceil" || cname == "__round" || cname == "__sin" ||
+                    cname == "__cos" || cname == "__log") {
+                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Double);
+                    break;
+                }
+                if (cname == "__cstr_len") {
+                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Int);
+                    break;
+                }
+                if (cname == "__cstr_at") {
+                    for (const auto& a : ce->args) analyzeExpr(a, curFunc);
+                    info_.isBuiltinCall[ce.get()] = true;
+                    result = Type::makeScalar(ScalarKind::Char);
+                    break;
+                }
+                if (cname == "__print_chars") {
                     for (const auto& a : ce->args) analyzeExpr(a, curFunc);
                     info_.isBuiltinCall[ce.get()] = true;
                     result = Type::makeScalar(ScalarKind::Void);

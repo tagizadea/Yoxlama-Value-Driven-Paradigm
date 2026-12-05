@@ -1,0 +1,90 @@
+// YVPL Standard Library: Math Functions & Constants
+
+const double PI = 3.14159265358979323846;
+const double E  = 2.71828182845904523536;
+
+// Integer math
+const func abs = (int x) {
+    return (x < 0) ? -x : x;
+};
+
+const func min = (int a, int b) {
+    return (a < b) ? a : b;
+};
+
+const func max = (int a, int b) {
+    return (a > b) ? a : b;
+};
+
+const func clamp = (int v, int lo, int hi) {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+};
+
+const func gcd = (int a, int b) {
+    int x = abs(a);
+    int y = abs(b);
+    while (y != 0) {
+        int t = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
+};
+
+const func lcm = (int a, int b) {
+    if (a == 0 || b == 0) { return 0; }
+    return abs((a / gcd(a, b)) * b);
+};
+
+// Floating-point math
+const func absD = (double x) {
+    return (x < 0.0) ? -x : x;
+};
+
+const func minD = (double a, double b) {
+    return (a < b) ? a : b;
+};
+
+const func maxD = (double a, double b) {
+    return (a > b) ? a : b;
+};
+
+const func clampD = (double v, double lo, double hi) {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+};
+
+const func sqrt = (double x) {
+    return __sqrt(x);
+};
+
+const func pow = (double b, double e) {
+    return __pow(b, e);
+};
+
+const func floor = (double x) {
+    return __floor(x);
+};
+
+const func ceil = (double x) {
+    return __ceil(x);
+};
+
+const func round = (double x) {
+    return __round(x);
+};
+
+const func sin = (double x) {
+    return __sin(x);
+};
+
+const func cos = (double x) {
+    return __cos(x);
+};
+
+const func log = (double x) {
+    return __log(x);
+};

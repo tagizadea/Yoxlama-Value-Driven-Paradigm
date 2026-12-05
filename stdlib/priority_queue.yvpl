@@ -1,0 +1,167 @@
+// YVPL Standard Library: Generic Binary Heap PriorityQueue (Max-Heap & Min-Heap)
+
+const func PriorityQueue = (in T) {
+    return object {
+        array data : { type: T, len: 0 },
+        int len : 0,
+        int cap : 0,
+
+        const func push = (inout self, T val) {
+            if (self.len == self.cap) {
+                int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+                array next = { type: T, len: next_cap };
+                for (int i = 0; i < self.len; ++i) {
+                    next[i] = take self.data[i];
+                }
+                self.data = take next;
+                self.cap = next_cap;
+            }
+            int i = self.len;
+            self.data[i] = take val;
+            ++self.len;
+
+            // Sift up (max-heap)
+            while (i > 0) {
+                int parent = (i - 1) / 2;
+                if (self.data[i] > self.data[parent]) {
+                    T tmp = take self.data[i];
+                    self.data[i] = take self.data[parent];
+                    self.data[parent] = take tmp;
+                    i = parent;
+                } else {
+                    break;
+                }
+            }
+        },
+
+        const func pop = (inout self) {
+            assert(self.len > 0);
+            T result = take self.data[0];
+            --self.len;
+            if (self.len > 0) {
+                self.data[0] = take self.data[self.len];
+                int i = 0;
+                while (true) {
+                    int left = 2 * i + 1;
+                    int right = 2 * i + 2;
+                    int largest = i;
+                    if (left < self.len && self.data[left] > self.data[largest]) {
+                        largest = left;
+                    }
+                    if (right < self.len && self.data[right] > self.data[largest]) {
+                        largest = right;
+                    }
+                    if (largest != i) {
+                        T tmp = take self.data[i];
+                        self.data[i] = take self.data[largest];
+                        self.data[largest] = take tmp;
+                        i = largest;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            return result;
+        },
+
+        const func top = (in self) {
+            assert(self.len > 0);
+            return self.data[0];
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.len = 0;
+        }
+    };
+};
+
+const func MinPriorityQueue = (in T) {
+    return object {
+        array data : { type: T, len: 0 },
+        int len : 0,
+        int cap : 0,
+
+        const func push = (inout self, T val) {
+            if (self.len == self.cap) {
+                int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+                array next = { type: T, len: next_cap };
+                for (int i = 0; i < self.len; ++i) {
+                    next[i] = take self.data[i];
+                }
+                self.data = take next;
+                self.cap = next_cap;
+            }
+            int i = self.len;
+            self.data[i] = take val;
+            ++self.len;
+
+            // Sift up (min-heap)
+            while (i > 0) {
+                int parent = (i - 1) / 2;
+                if (self.data[i] < self.data[parent]) {
+                    T tmp = take self.data[i];
+                    self.data[i] = take self.data[parent];
+                    self.data[parent] = take tmp;
+                    i = parent;
+                } else {
+                    break;
+                }
+            }
+        },
+
+        const func pop = (inout self) {
+            assert(self.len > 0);
+            T result = take self.data[0];
+            --self.len;
+            if (self.len > 0) {
+                self.data[0] = take self.data[self.len];
+                int i = 0;
+                while (true) {
+                    int left = 2 * i + 1;
+                    int right = 2 * i + 2;
+                    int smallest = i;
+                    if (left < self.len && self.data[left] < self.data[smallest]) {
+                        smallest = left;
+                    }
+                    if (right < self.len && self.data[right] < self.data[smallest]) {
+                        smallest = right;
+                    }
+                    if (smallest != i) {
+                        T tmp = take self.data[i];
+                        self.data[i] = take self.data[smallest];
+                        self.data[smallest] = take tmp;
+                        i = smallest;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            return result;
+        },
+
+        const func top = (in self) {
+            assert(self.len > 0);
+            return self.data[0];
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.len = 0;
+        }
+    };
+};

@@ -1,0 +1,63 @@
+// YVPL Standard Library: Generic Circular-Buffer FIFO Queue
+
+const func Queue = (in T) {
+    return object {
+        array data : { type: T, len: 0 },
+        int head : 0,
+        int len  : 0,
+        int cap  : 0,
+
+        const func grow = (inout self) {
+            int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+            array next = { type: T, len: next_cap };
+            for (int i = 0; i < self.len; ++i) {
+                int idx = (self.head + i) % self.cap;
+                next[i] = take self.data[idx];
+            }
+            self.data = take next;
+            self.head = 0;
+            self.cap = next_cap;
+        },
+
+        const func push = (inout self, T val) {
+            if (self.len == self.cap) {
+                self.grow();
+            }
+            int tail = (self.head + self.len) % self.cap;
+            self.data[tail] = take val;
+            ++self.len;
+        },
+
+        const func pop = (inout self) {
+            assert(self.len > 0);
+            T val = take self.data[self.head];
+            self.head = (self.head + 1) % self.cap;
+            --self.len;
+            return val;
+        },
+
+        const func front = (in self) {
+            assert(self.len > 0);
+            return self.data[self.head];
+        },
+
+        const func back = (in self) {
+            assert(self.len > 0);
+            int last = (self.head + self.len - 1) % self.cap;
+            return self.data[last];
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.head = 0;
+            self.len = 0;
+        }
+    };
+};

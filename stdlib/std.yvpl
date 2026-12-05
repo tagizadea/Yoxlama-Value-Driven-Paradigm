@@ -1,0 +1,14 @@
+// YVPL Standard Library Umbrella Header
+#include <math.yvpl>
+#include <string.yvpl>
+#include <pair.yvpl>
+#include <vector.yvpl>
+#include <stack.yvpl>
+#include <queue.yvpl>
+#include <deque.yvpl>
+#include <linked_list.yvpl>
+#include <priority_queue.yvpl>
+#include <hash_map.yvpl>
+#include <map.yvpl>
+#include <hash_set.yvpl>
+#include <set.yvpl>

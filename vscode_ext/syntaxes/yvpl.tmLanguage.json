@@ -3,6 +3,7 @@
   "name": "YVPL",
   "scopeName": "source.yvpl",
   "patterns": [
+    { "include": "#preprocessor" },
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#chars" },
@@ -18,6 +19,13 @@
     { "include": "#operators" }
   ],
   "repository": {
+    "preprocessor": {
+      "match": "^\\s*(#\\s*include)\\s*(<[^>]+>|\"[^\"]+\")",
+      "captures": {
+        "1": { "name": "keyword.control.directive.include.yvpl" },
+        "2": { "name": "string.quoted.other.lt-gt.include.yvpl" }
+      }
+    },
     "comments": {
       "patterns": [
         {

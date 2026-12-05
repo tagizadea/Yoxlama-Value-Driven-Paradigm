@@ -1,0 +1,89 @@
+// YVPL Standard Library: Generic Ordered Set (sorted contiguous array + binary search)
+
+const func Set = (in T) {
+    return object {
+        array data : { type: T, len: 0 },
+        int len : 0,
+        int cap : 0,
+
+        const func grow = (inout self) {
+            int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
+            array next = { type: T, len: next_cap };
+            for (int i = 0; i < self.len; ++i) {
+                next[i] = take self.data[i];
+            }
+            self.data = take next;
+            self.cap  = next_cap;
+        },
+
+        const func lowerBound = (in self, T val) {
+            int lo = 0;
+            int hi = self.len;
+            while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (self.data[mid] < val) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            return lo;
+        },
+
+        const func insert = (inout self, T val) {
+            int pos = self.lowerBound(val);
+            if (pos < self.len && self.data[pos] == val) {
+                return false;
+            }
+            if (self.len == self.cap) { self.grow(); }
+            for (int i = self.len; i > pos; --i) {
+                self.data[i] = take self.data[i - 1];
+            }
+            self.data[pos] = take val;
+            ++self.len;
+            return true;
+        },
+
+        const func has = (in self, T val) {
+            int pos = self.lowerBound(val);
+            return pos < self.len && self.data[pos] == val;
+        },
+
+        const func remove = (inout self, T val) {
+            int pos = self.lowerBound(val);
+            if (pos >= self.len || self.data[pos] != val) { return false; }
+            for (int i = pos; i < self.len - 1; ++i) {
+                self.data[i] = take self.data[i + 1];
+            }
+            --self.len;
+            return true;
+        },
+
+        const func minVal = (in self) {
+            assert(self.len > 0);
+            return self.data[0];
+        },
+
+        const func maxVal = (in self) {
+            assert(self.len > 0);
+            return self.data[self.len - 1];
+        },
+
+        const func at = (in self, int idx) {
+            assert(idx >= 0 && idx < self.len);
+            return self.data[idx];
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            self.len = 0;
+        }
+    };
+};

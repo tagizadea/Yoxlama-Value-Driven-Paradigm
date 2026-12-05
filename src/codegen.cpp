@@ -933,6 +933,17 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
                     std::string cond = ce->args.empty() ? "true" : emitExpr(ce->args[0], curFunc);
                     return "yvpl_assert_fn(" + cond + ", \"assert\", " + std::to_string(ce->loc.line) + ")";
                 }
+                if (cname == "__sqrt" && ce->args.size() == 1) return "yvpl_sqrt(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__pow" && ce->args.size() == 2) return "yvpl_pow(" + emitExpr(ce->args[0], curFunc) + ", " + emitExpr(ce->args[1], curFunc) + ")";
+                if (cname == "__floor" && ce->args.size() == 1) return "yvpl_floor(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__ceil" && ce->args.size() == 1) return "yvpl_ceil(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__round" && ce->args.size() == 1) return "yvpl_round(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__sin" && ce->args.size() == 1) return "yvpl_sin(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__cos" && ce->args.size() == 1) return "yvpl_cos(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__log" && ce->args.size() == 1) return "yvpl_log(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__cstr_len" && ce->args.size() == 1) return "yvpl_cstr_len(" + emitExpr(ce->args[0], curFunc) + ")";
+                if (cname == "__cstr_at" && ce->args.size() == 2) return "yvpl_cstr_at(" + emitExpr(ce->args[0], curFunc) + ", " + emitExpr(ce->args[1], curFunc) + ")";
+                if (cname == "__print_chars" && ce->args.size() == 2) return "yvpl_print_chars(" + emitExpr(ce->args[0], curFunc) + ", " + emitExpr(ce->args[1], curFunc) + ")";
                 if (cname == "print") {
                     std::ostringstream ss;
                     ss << "(";

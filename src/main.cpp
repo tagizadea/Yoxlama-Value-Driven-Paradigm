@@ -2,6 +2,7 @@
 #include "diagnostics.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
+#include "preprocessor.hpp"
 #include "sema.hpp"
 
 #include <cstdlib>
@@ -22,6 +23,8 @@ static void printUsage(const char* prog) {
               << "  --c-only          Only emit C source, do not invoke gcc-16\n"
               << "  --cc <compiler>   C compiler to invoke (default: gcc-16)\n"
               << "  --runtime <dir>   Path to YVPL runtime directory\n"
+              << "  -I <dir>          Add include search directory\n"
+              << "  --std <dir>       Path to YVPL standard library directory\n"
               << "  --run             Execute the compiled binary after building\n"
               << "  -h, --help        Show this help message\n";
 }
@@ -37,6 +40,8 @@ int main(int argc, char** argv) {
     std::string emitCPath;
     std::string cc = "gcc-16";
     std::string runtimeDir;
+    std::string stdDir;
+    std::vector<std::string> includePaths;
     bool cOnly = false;
     bool runAfter = false;
 
@@ -53,6 +58,10 @@ int main(int argc, char** argv) {
             cc = argv[++i];
         } else if (arg == "--runtime" && i + 1 < argc) {
             runtimeDir = argv[++i];
+        } else if (arg == "-I" && i + 1 < argc) {
+            includePaths.push_back(argv[++i]);
+        } else if (arg == "--std" && i + 1 < argc) {
+            stdDir = argv[++i];
         } else if (arg == "--c-only") {
             cOnly = true;
         } else if (arg == "--run") {
@@ -84,16 +93,30 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::ifstream inFile(inputPath);
-    if (!inFile) {
-        std::cerr << "yvplc: cannot open input file '" << inputPath << "'\n";
-        return 1;
+    // Locate stdlib directory automatically if not specified
+    if (stdDir.empty()) {
+        if (fs::exists("stdlib")) {
+            stdDir = "stdlib";
+        } else {
+            fs::path exeDir = fs::weakly_canonical(argv[0]).parent_path();
+            if (fs::exists(exeDir / "../stdlib")) {
+                stdDir = (exeDir / "../stdlib").string();
+            }
+        }
     }
-    std::ostringstream buf;
-    buf << inFile.rdbuf();
-    std::string source = buf.str();
+    if (!stdDir.empty()) {
+        includePaths.push_back(stdDir);
+    }
 
     yvpl::DiagnosticEngine diag;
+
+    // 0. Preprocess #include directives
+    yvpl::Preprocessor pp(includePaths, diag);
+    std::string source = pp.processFile(inputPath);
+    if (diag.hasErrors()) {
+        diag.printAll();
+        return 1;
+    }
 
     // 1. Lex
     yvpl::Lexer lexer(source, inputPath, diag);
@@ -142,7 +165,7 @@ int main(int argc, char** argv) {
 
     // 5. Compile generated C + Tiny Runtime with gcc-16
     std::string rtSrc = (fs::path(runtimeDir) / "yvpl_runtime.c").string();
-    std::string cmd = cc + " -std=c11 -O2 -I\"" + runtimeDir + "\" \"" + emitCPath + "\" \"" + rtSrc + "\" -o \"" + outputPath + "\"";
+    std::string cmd = cc + " -std=c11 -O2 -I\"" + runtimeDir + "\" \"" + emitCPath + "\" \"" + rtSrc + "\" -lm -o \"" + outputPath + "\"";
     int rc = std::system(cmd.c_str());
     if (tempC) {
         std::error_code ec;

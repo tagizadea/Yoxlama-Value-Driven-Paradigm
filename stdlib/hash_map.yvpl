@@ -1,0 +1,121 @@
+// YVPL Standard Library: Generic Open-Addressing HashMap (linear probing + tombstones)
+// States: 0 = empty, 1 = occupied, 2 = tombstone
+
+const func HashMap = (in K, in V) {
+    return object {
+        array keys   : { type: K, len: 0 },
+        array vals   : { type: V, len: 0 },
+        array states : { type: int, len: 0 },
+        int len  : 0,
+        int used : 0,
+        int cap  : 0,
+
+        const func hashKey = (in self, K key, int mod) {
+            long h = (long)key;
+            h = h ^ (h >> 16);
+            h = h * 0x45d9f3bL;
+            h = h ^ (h >> 16);
+            if (h < 0L) { h = -h; }
+            return (int)(h % (long)mod);
+        },
+
+        const func rehash = (inout self, int new_cap) {
+            array nk = { type: K, len: new_cap };
+            array nv = { type: V, len: new_cap };
+            array ns = { type: int, len: new_cap };
+            for (int i = 0; i < new_cap; ++i) {
+                ns[i] = 0;
+            }
+            int old_cap = self.cap;
+            for (int i = 0; i < old_cap; ++i) {
+                if (self.states[i] == 1) {
+                    int slot = self.hashKey(self.keys[i], new_cap);
+                    while (ns[slot] == 1) {
+                        slot = (slot + 1) % new_cap;
+                    }
+                    nk[slot] = take self.keys[i];
+                    nv[slot] = take self.vals[i];
+                    ns[slot] = 1;
+                }
+            }
+            self.keys   = take nk;
+            self.vals   = take nv;
+            self.states = take ns;
+            self.cap    = new_cap;
+            self.used   = self.len;
+        },
+
+        const func put = (inout self, K key, V val) {
+            if (self.cap == 0 || (self.used + 1) * 10 >= self.cap * 7) {
+                int next_cap = (self.cap == 0) ? 8 : self.cap * 2;
+                self.rehash(next_cap);
+            }
+            int slot = self.hashKey(key, self.cap);
+            int first_tomb = -1;
+            while (self.states[slot] != 0) {
+                if (self.states[slot] == 1 && self.keys[slot] == key) {
+                    self.vals[slot] = take val;
+                    return;
+                }
+                if (self.states[slot] == 2 && first_tomb == -1) {
+                    first_tomb = slot;
+                }
+                slot = (slot + 1) % self.cap;
+            }
+            int target = (first_tomb != -1) ? first_tomb : slot;
+            if (self.states[target] == 0) { ++self.used; }
+            self.keys[target]   = take key;
+            self.vals[target]   = take val;
+            self.states[target] = 1;
+            ++self.len;
+        },
+
+        const func findSlot = (in self, K key) {
+            if (self.cap == 0) { return -1; }
+            int slot = self.hashKey(key, self.cap);
+            int start = slot;
+            while (self.states[slot] != 0) {
+                if (self.states[slot] == 1 && self.keys[slot] == key) {
+                    return slot;
+                }
+                slot = (slot + 1) % self.cap;
+                if (slot == start) { return -1; }
+            }
+            return -1;
+        },
+
+        const func has = (in self, K key) {
+            return self.findSlot(key) != -1;
+        },
+
+        const func get = (in self, K key) {
+            int slot = self.findSlot(key);
+            assert(slot != -1);
+            return self.vals[slot];
+        },
+
+        const func remove = (inout self, K key) {
+            int slot = self.findSlot(key);
+            if (slot == -1) { return false; }
+            self.states[slot] = 2;
+            --self.len;
+            return true;
+        },
+
+        const func size = (in self) {
+            return self.len;
+        },
+
+        const func empty = (in self) {
+            return self.len == 0;
+        },
+
+        const func clear = (inout self) {
+            for (int i = 0; i < self.cap; ++i) {
+                self.states[i] = 0;
+            }
+            self.len = 0;
+            self.used = 0;
+        }
+    };
+};

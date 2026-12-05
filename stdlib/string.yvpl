@@ -1,0 +1,128 @@
+// YVPL Standard Library: Dynamic String (backed by owned array of char)
+
+const object String = {
+    array data : { type: char, len: 0 },
+    int len : 0,
+    int cap : 0,
+
+    const func reserve = (inout self, int new_cap) {
+        if (new_cap <= self.cap) { return; }
+        array next = { type: char, len: new_cap };
+        for (int i = 0; i < self.len; ++i) {
+            next[i] = self.data[i];
+        }
+        self.data = take next;
+        self.cap = new_cap;
+    },
+
+    const func pushChar = (inout self, char c) {
+        if (self.len == self.cap) {
+            int next_cap = (self.cap == 0) ? 16 : self.cap * 2;
+            self.reserve(next_cap);
+        }
+        self.data[self.len] = c;
+        ++self.len;
+    },
+
+    const func popChar = (inout self) {
+        assert(self.len > 0);
+        --self.len;
+        return self.data[self.len];
+    },
+
+    const func appendCstr = (inout self, cstr s) {
+        int n = __cstr_len(s);
+        if (self.len + n > self.cap) {
+            int next_cap = (self.cap == 0) ? 16 : self.cap;
+            while (next_cap < self.len + n) {
+                next_cap = next_cap * 2;
+            }
+            self.reserve(next_cap);
+        }
+        for (int i = 0; i < n; ++i) {
+            self.data[self.len] = __cstr_at(s, i);
+            ++self.len;
+        }
+    },
+
+    const func append = (inout self, in String other) {
+        if (self.len + other.len > self.cap) {
+            int next_cap = (self.cap == 0) ? 16 : self.cap;
+            while (next_cap < self.len + other.len) {
+                next_cap = next_cap * 2;
+            }
+            self.reserve(next_cap);
+        }
+        for (int i = 0; i < other.len; ++i) {
+            self.data[self.len] = other.data[i];
+            ++self.len;
+        }
+    },
+
+    const func setCstr = (inout self, cstr s) {
+        self.len = 0;
+        self.appendCstr(s);
+    },
+
+    const func at = (in self, int idx) {
+        assert(idx >= 0 && idx < self.len);
+        return self.data[idx];
+    },
+
+    const func set = (inout self, int idx, char c) {
+        assert(idx >= 0 && idx < self.len);
+        self.data[idx] = c;
+    },
+
+    const func size = (in self) {
+        return self.len;
+    },
+
+    const func empty = (in self) {
+        return self.len == 0;
+    },
+
+    const func clear = (inout self) {
+        self.len = 0;
+    },
+
+    const func equals = (in self, in String other) {
+        if (self.len != other.len) { return false; }
+        for (int i = 0; i < self.len; ++i) {
+            if (self.data[i] != other.data[i]) { return false; }
+        }
+        return true;
+    },
+
+    const func equalsCstr = (in self, cstr s) {
+        int n = __cstr_len(s);
+        if (self.len != n) { return false; }
+        for (int i = 0; i < n; ++i) {
+            if (self.data[i] != __cstr_at(s, i)) { return false; }
+        }
+        return true;
+    },
+
+    const func findChar = (in self, char c) {
+        for (int i = 0; i < self.len; ++i) {
+            if (self.data[i] == c) { return i; }
+        }
+        return -1;
+    },
+
+    const func reverse = (inout self) {
+        int l = 0;
+        int r = self.len - 1;
+        while (l < r) {
+            char tmp = self.data[l];
+            self.data[l] = self.data[r];
+            self.data[r] = tmp;
+            ++l;
+            --r;
+        }
+    },
+
+    const func println = (in self) {
+        __print_chars(self.data, self.len);
+    }
+};

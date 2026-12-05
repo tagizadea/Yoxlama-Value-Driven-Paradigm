@@ -1,0 +1,37 @@
+// YVPL Standard Library: Generic Pair & Optional
+
+const func Pair = (in A, in B) {
+    return object {
+        A first  : 0,
+        B second : 0
+    };
+};
+
+const func Optional = (in T) {
+    return object {
+        T value : 0,
+        bool has_value : false,
+
+        const func set = (inout self, T val) {
+            self.value = take val;
+            self.has_value = true;
+        },
+
+        const func reset = (inout self) {
+            self.has_value = false;
+        },
+
+        const func hasValue = (in self) {
+            return self.has_value;
+        },
+
+        const func get = (in self) {
+            assert(self.has_value);
+            return self.value;
+        },
+
+        const func valueOr = (in self, T fallback) {
+            return self.has_value ? self.value : fallback;
+        }
+    };
+};

@@ -58,6 +58,8 @@ run_pos_test("05_ownership_and_poly", "tests/05_ownership_and_poly.yvpl", false,
 run_pos_test("06_metaprogramming", "tests/06_metaprogramming.yvpl", false, "", 0)
 run_pos_test("07_dynamic_tier2_tier3_in0", "tests/07_dynamic_tier2_tier3.yvpl", true, "0", 0)
 run_pos_test("07_dynamic_tier2_tier3_in1", "tests/07_dynamic_tier2_tier3.yvpl", true, "1", 0)
+run_pos_test("08_stdlib_containers", "tests/08_stdlib_containers.yvpl", false, "", 0)
+run_pos_test("09_stdlib_math_and_string", "tests/09_stdlib_math_and_string.yvpl", false, "", 0)
 
 print("=== Running Negative Compile-Error Tests ===", endl)
 run_err_test("err_atomic_scalar", "tests/errors/err_atomic_scalar.yvpl")
