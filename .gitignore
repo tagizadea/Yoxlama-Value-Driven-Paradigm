@@ -8,6 +8,7 @@ a.out
 *.dSYM/
 *.yvpl.c
 test.yvpl
+test.o
 
 # Ali's Build System
 .abs/
