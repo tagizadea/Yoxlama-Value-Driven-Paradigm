@@ -584,7 +584,9 @@ void CCodeGen::emitDeclStmt(const std::shared_ptr<DeclStmt>& decl, const FuncPro
         lv.needsCleanup = sym.type->obj && sym.type->obj->hasDynamicResources();
         emitIndent();
         out_ << cTypeName(sym.type) << " " << sym.cName << " = ";
-        if (decl->init && decl->init->kind == Expr::Kind::Patch) {
+        if (sym.constVal.isType()) {
+            out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+        } else if (decl->init && decl->init->kind == Expr::Kind::Patch) {
             out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
             auto pe = std::static_pointer_cast<PatchExpr>(decl->init);
             for (const auto& item : pe->items) {
