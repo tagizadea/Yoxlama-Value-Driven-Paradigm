@@ -29,8 +29,9 @@ true    false
 ```
 
 **Built-in Root Primitives (predefined `const` identifiers):**
-- **Scalar:** `int`, `long`, `char`, `double`, `bool`
+- **Scalar:** `int`, `long`, `char`, `double`, `bool`, `cstr`
 - **Structural:** `object`, `array`, `func`, `stmt`
+- **Generic Constraints (compile-time only):** `scalar`, `structural` (plus compiler semantic `typeof(expr)`)
 
 ### 1.3 Literals
 | Kind | Examples | C11 Type |
@@ -420,8 +421,8 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 
 | Header | Exports |
 | :--- | :--- |
-| `<io.yvpl>` | Overloaded `write(...)`, `println()`, variadic `print(...)` (scalars, `String`, and auto-reflected user `object`s), generic `read(T)` (`read(int)`, `read(double)`, `read(long)`, `read(char)`), `readInput()`, `assert(cond)` |
-| `<math.yvpl>` | `PI`, `E`, overloaded `abs`, `min`, `max`, `clamp` (both `int` & `double`), `gcd`, `lcm`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `log` |
+| `<io.yvpl>` | Generic `write(scalar v)` (via `typeof(v)`), `println()`, variadic `print(...)` (scalars, `String`, and auto-reflected user `object`s), generic `read(in T)`, `readInput()`, `assert(cond)` |
+| `<math.yvpl>` | `PI`, `E`, generic `scalar` `abs`, `min`, `max`, `clamp`, plus `gcd`, `lcm`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `log` |
 | `<string.yvpl>` | `String` (`pushChar`, `popChar`, `appendCstr`, `append`, `setCstr`, `at`, `set`, `size`, `empty`, `clear`, `equals`, `equalsCstr`, `findChar`, `reverse`, `println`) |
 | `<pair.yvpl>` | `Pair(A, B)`, `Optional(T)` (`set`, `reset`, `hasValue`, `get`, `valueOr`) |
 | `<vector.yvpl>` | `Vector(T)` (`push`, `pop`, `get`, `set`, `front`, `back`, `contains`, `reserve`, `size`, `empty`, `clear`) |

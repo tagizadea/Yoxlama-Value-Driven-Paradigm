@@ -65,8 +65,8 @@ private:
     // Type checking helpers
     bool typesExactMatch(const TypePtr& a, const TypePtr& b) const;
     bool typesStrictEqual(const TypePtr& a, const TypePtr& b) const;
-    FuncProtoPtr resolveOverload(const VarSymbol* sym, const std::vector<TypePtr>& argTypes) const;
-    FuncProtoPtr specializeGenericFunc(const FuncProtoPtr& genFn, const std::vector<ExprPtr>& args, const SourceLoc& loc);
+    FuncProtoPtr specializeGenericFunc(const FuncProtoPtr& genFn, const std::vector<ExprPtr>& args,
+                                       const std::vector<TypePtr>& argTypes, const SourceLoc& loc);
     std::vector<StmtPtr> pruneCompileTimeBranches(const std::vector<StmtPtr>& stmts, EvalContext& ctx);
     bool matchesStructuralPlus(const TypePtr& argType, const TypePtr& paramBaseType) const;
     bool funcSignatureCompatible(const FuncProtoPtr& base, const FuncProtoPtr& candidate) const;
@@ -92,6 +92,7 @@ private:
     int nextArrId_ = 1;
     int nextFuncId_ = 1;
     std::unordered_map<const FuncProto*, bool> analyzedFuncs_;
+    std::unordered_map<std::string, FuncProtoPtr> specCache_;
     std::unordered_map<std::string, bool> currentDynObjVars_;
     std::unordered_map<std::string, std::vector<std::string>> currentDynFuncVars_;
 };

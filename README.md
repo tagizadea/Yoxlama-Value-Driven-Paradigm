@@ -192,7 +192,9 @@ fn main = () {
 │       ├── err_exclusivity.yvpl           # Rejects inout aliasing (swap(p, p))
 │       ├── err_fixed_runtime.yvpl         # Rejects fixed bindings depending on runtime state
 │       ├── err_implicit_slicing.yvpl      # Rejects implicit object slicing
-│       └── err_plus_reassign.yvpl         # Rejects whole-object reassignment of Type+ params
+│       ├── err_plus_reassign.yvpl         # Rejects whole-object reassignment of Type+ params
+│       ├── err_scalar_constraint.yvpl     # Rejects passing structural object to `scalar` param
+│       └── err_structural_constraint.yvpl # Rejects passing scalar to `structural` param
 └── vscode_ext/                            # VS Code syntax highlighting extension for .yvpl
     ├── package.json                       # Extension manifest
     ├── language-configuration.json        # Comments, brackets & indentation rules

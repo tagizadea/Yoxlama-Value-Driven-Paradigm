@@ -1,0 +1,11 @@
+#include <math.yvpl>
+
+object Pos = { int x : 1, int y : 2 };
+
+func main = () {
+    Pos a;
+    Pos b;
+    // Must fail: Pos is structural, not scalar!
+    min(a, b);
+    return 0;
+};

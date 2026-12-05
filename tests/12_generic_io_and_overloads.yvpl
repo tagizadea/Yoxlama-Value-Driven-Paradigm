@@ -7,6 +7,10 @@ object Player = {
     int hp : 100
 };
 
+const func acceptStructural = (structural s) {
+    return 1;
+};
+
 func main = () {
     // 1. Generic type-dispatch `read(T)`
     int n = read(int);
@@ -28,8 +32,9 @@ func main = () {
     String greeting = "Hello from Value-Driven IO!";
     print("String: ", greeting);
 
-    // 4. Automatic object printing via field reflection!
+    // 4. Automatic object printing via field reflection + `structural` constraint check!
     Player p = { x: 15, y: 20, hp: 100 };
+    assert(acceptStructural(p) == 1);
     print("Player: ", p);
 
     print("Test 12 (Generic IO & Overloads) PASSED");

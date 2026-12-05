@@ -1,13 +1,14 @@
 // YVPL Standard Library: I/O & Assertions
-// Uses exact-match overloading (`write`), generic type-dispatch (`read(T)`), and inline `c { ... }`.
+// Pure Value-Driven: one `write(scalar v)` using compile-time `typeof(v)` and one `read(in T)`.
 
-// Overloaded `write` for all scalar types
-const func write = (int v)    { c { printf("%d", v); } };
-const func write = (long v)   { c { printf("%lld", (long long)v); } };
-const func write = (double v) { c { printf("%g", v); } };
-const func write = (bool v)   { c { printf("%s", v ? "true" : "false"); } };
-const func write = (char v)   { c { printf("%c", v); } };
-const func write = (cstr v)   { c { printf("%s", v ? v : ""); } };
+const func write = (scalar v) {
+    if (typeof(v) == int)    { c { printf("%d", v); } }
+    if (typeof(v) == long)   { c { printf("%lld", (long long)v); } }
+    if (typeof(v) == double) { c { printf("%g", v); } }
+    if (typeof(v) == bool)   { c { printf("%s", v ? "true" : "false"); } }
+    if (typeof(v) == char)   { c { printf("%c", v); } }
+    if (typeof(v) == cstr)   { c { printf("%s", v ? v : ""); } }
+};
 
 const func println = () {
     c { printf("\n"); fflush(stdout); }

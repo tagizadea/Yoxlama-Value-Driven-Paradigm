@@ -1,27 +1,35 @@
 // YVPL Standard Library: Math Functions & Constants
+// Pure Value-Driven: single generic functions constrained by `scalar`.
 
 const double PI = 3.14159265358979323846;
 const double E  = 2.71828182845904523536;
 
-// Integer math
-const func abs = (int x) {
+// Generic scalar math (works for int, long, double, char; rejects objects/arrays/funcs)
+const func abs = (scalar x) {
     return (x < 0) ? -x : x;
 };
 
-const func min = (int a, int b) {
+const func min = (scalar a, scalar b) {
     return (a < b) ? a : b;
 };
 
-const func max = (int a, int b) {
+const func max = (scalar a, scalar b) {
     return (a > b) ? a : b;
 };
 
-const func clamp = (int v, int lo, int hi) {
+const func clamp = (scalar v, scalar lo, scalar hi) {
     if (v < lo) { return lo; }
     if (v > hi) { return hi; }
     return v;
 };
 
+// Legacy aliases
+const func absD = (double x) { return abs(x); };
+const func minD = (double a, double b) { return min(a, b); };
+const func maxD = (double a, double b) { return max(a, b); };
+const func clampD = (double v, double lo, double hi) { return clamp(v, lo, hi); };
+
+// Integer number theory
 const func gcd = (int a, int b) {
     int x = abs(a);
     int y = abs(b);
@@ -38,31 +46,7 @@ const func lcm = (int a, int b) {
     return abs((a / gcd(a, b)) * b);
 };
 
-// Floating-point overloads (same names as integer math!)
-const func abs = (double x) {
-    return (x < 0.0) ? -x : x;
-};
-
-const func min = (double a, double b) {
-    return (a < b) ? a : b;
-};
-
-const func max = (double a, double b) {
-    return (a > b) ? a : b;
-};
-
-const func clamp = (double v, double lo, double hi) {
-    if (v < lo) { return lo; }
-    if (v > hi) { return hi; }
-    return v;
-};
-
-// Legacy aliases
-const func absD = (double x) { return abs(x); };
-const func minD = (double a, double b) { return min(a, b); };
-const func maxD = (double a, double b) { return max(a, b); };
-const func clampD = (double v, double lo, double hi) { return clamp(v, lo, hi); };
-
+// Floating-point math (implemented via inline `c { ... }`)
 const func sqrt = (double x) {
     double res = 0.0;
     c { res = sqrt(x); }

@@ -176,6 +176,8 @@ struct Type {
         RootArray,    // built-in `array`
         RootFunc,     // built-in `func`
         RootStmt,     // built-in `stmt`
+        ConstraintScalar,     // built-in `scalar` generic constraint
+        ConstraintStructural, // built-in `structural` generic constraint
         Meta          // generic/compile-time meta value
     };
 
@@ -200,6 +202,13 @@ struct Type {
     bool isRootStructural() const {
         return kind == Kind::RootObject || kind == Kind::RootArray ||
                kind == Kind::RootFunc || kind == Kind::RootStmt;
+    }
+    bool isConstraint() const {
+        return kind == Kind::ConstraintScalar || kind == Kind::ConstraintStructural;
+    }
+    bool isStructuralValue() const {
+        return kind == Kind::Object || kind == Kind::Array || kind == Kind::Func ||
+               kind == Kind::DynObject || kind == Kind::DynFunc || isRootStructural();
     }
 
     static TypePtr makeScalar(ScalarKind s, ConstVal def = {}) {
@@ -274,6 +283,8 @@ struct Type {
             case Kind::RootArray: return "array";
             case Kind::RootFunc: return "func";
             case Kind::RootStmt: return "stmt";
+            case Kind::ConstraintScalar: return "scalar";
+            case Kind::ConstraintStructural: return "structural";
             case Kind::Meta: return "meta";
         }
         return "<unknown>";
@@ -303,7 +314,6 @@ struct VarSymbol {
     Tier tier = Tier::Tier1_Static;
     ConstVal constVal;
     bool isPrototypeOnly = false; // true for pure type/prototype declarations with no runtime storage needed
-    std::vector<FuncProtoPtr> funcOverloads; // exact-match function overloads (when multiple funcs share a name)
 };
 
 // Annotations attached to AST nodes by Sema for CodeGen

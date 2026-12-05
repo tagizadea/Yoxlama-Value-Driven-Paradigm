@@ -71,6 +71,8 @@ run_err_test("err_exclusivity", "tests/errors/err_exclusivity.yvpl")
 run_err_test("err_fixed_runtime", "tests/errors/err_fixed_runtime.yvpl")
 run_err_test("err_implicit_slicing", "tests/errors/err_implicit_slicing.yvpl")
 run_err_test("err_plus_reassign", "tests/errors/err_plus_reassign.yvpl")
+run_err_test("err_scalar_constraint", "tests/errors/err_scalar_constraint.yvpl")
+run_err_test("err_structural_constraint", "tests/errors/err_structural_constraint.yvpl")
 
 remove("build/tests/.rc")
 

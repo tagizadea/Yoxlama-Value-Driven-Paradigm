@@ -113,17 +113,17 @@
       "patterns": [
         {
           "name": "storage.type.primitive.scalar.yvpl",
-          "match": "\\b(int|long|char|double|bool)\\b"
+          "match": "\\b(int|long|char|double|bool|cstr|scalar)\\b"
         },
         {
           "name": "storage.type.primitive.structural.yvpl",
-          "match": "\\b(object|array|func|stmt)\\b"
+          "match": "\\b(object|array|func|stmt|structural)\\b"
         }
       ]
     },
     "builtins": {
       "name": "support.function.builtin.yvpl",
-      "match": "\\b(print|readInput|assert)\\b(?=\\s*\\()"
+      "match": "\\b(print|readInput|assert|typeof|write|read)\\b(?=\\s*\\()"
     },
     "structural-plus": {
       "match": "\\b([A-Z][a-zA-Z0-9_]*)(\\+)",

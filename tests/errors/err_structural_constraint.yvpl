@@ -1,0 +1,10 @@
+const func acceptStructural = (structural s) {
+    return 1;
+};
+
+func main = () {
+    int x = 5;
+    // Must fail: int is scalar, not structural!
+    acceptStructural(x);
+    return 0;
+};
