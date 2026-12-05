@@ -1,6 +1,8 @@
 # Build outputs
 build/
 a.out
+/main
+/test.yvpl
 *.o
 *.a
 *.so
