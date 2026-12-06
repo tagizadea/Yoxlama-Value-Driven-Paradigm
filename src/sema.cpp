@@ -206,6 +206,11 @@ void Sema::scanForDynamicReassignments(const std::vector<StmtPtr>& stmts,
                 if (fs->body) scanForDynamicReassignments({fs->body}, dynObjVars, dynFuncVars, true);
                 break;
             }
+            case Stmt::Kind::ForIn: {
+                auto fi = std::static_pointer_cast<ForInStmt>(st);
+                if (fi->body) scanForDynamicReassignments({fi->body}, dynObjVars, dynFuncVars, true);
+                break;
+            }
             case Stmt::Kind::Decl: {
                 auto ds = std::static_pointer_cast<DeclStmt>(st);
                 if (inBranch && ds->init) scanExprForConditionalTake(ds->init, dynObjVars);
@@ -1159,7 +1164,80 @@ void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
                     }
                 }
             }
-            diag_.error(stmt->loc, "'for (x in y)' requires '<object>.fields' with a statically known object layout");
+
+            // Runtime for-in over arrays (`for (x in arr)` / `for (inout x in arr)`)
+            // or structural containers with `.size()` and `.at(i)` / `operator[]` (`Vector`, `String`, `Deque`, ...)
+            TypePtr iterT = analyzeExpr(fi->iterable, curFunc);
+            if (iterT && iterT->isArray() && iterT->arr && iterT->arr->elemType) {
+                if (fi->isInOut) {
+                    bool constErr = false, plusErr = false;
+                    if (!isAssignableLValue(fi->iterable, fi->loc, constErr, plusErr)) {
+                        if (constErr) diag_.error(fi->loc, "cannot iterate with 'inout' over immutable 'const' or 'in' array");
+                        else diag_.error(fi->loc, "'for (inout ... in ...)' requires an assignable array lvalue");
+                    }
+                }
+                RuntimeForInInfo rfi;
+                rfi.iterType = iterT;
+                rfi.elemType = iterT->arr->elemType;
+                rfi.varCName = fi->varName;
+                rfi.isInOut = fi->isInOut;
+                rfi.isContainer = false;
+                info_.runtimeForIn[fi.get()] = rfi;
+
+                pushScope();
+                VarSymbol sym;
+                sym.name = fi->varName;
+                sym.cName = fi->varName;
+                sym.type = rfi.elemType;
+                sym.declaredParentType = rfi.elemType;
+                sym.isConst = false;
+                sym.passMode = fi->isInOut ? PassMode::Inout : PassMode::In;
+                declareVar(std::move(sym));
+                if (fi->body) analyzeStmt(fi->body, curFunc);
+                popScope();
+                break;
+            }
+            if (iterT && iterT->isObject() && iterT->obj) {
+                const FieldInfo* sizeF = iterT->obj->findField("size");
+                const FieldInfo* atF = iterT->obj->findField("at");
+                if (!atF) atF = iterT->obj->findField("get");
+                if (!atF) atF = iterT->obj->findField("__op_index");
+                if (sizeF && sizeF->type && sizeF->type->isFunc() && sizeF->type->fn &&
+                    atF && atF->type && atF->type->isFunc() && atF->type->fn) {
+                    if (fi->isInOut) {
+                        diag_.error(fi->loc, "'for (inout ... in ...)' is currently supported on arrays; use 'for (x in ...)' for containers");
+                    }
+                    analyzeFuncBody(sizeF->type->fn);
+                    analyzeFuncBody(atF->type->fn);
+                    TypePtr elemT = atF->type->fn->returnType;
+                    if (!elemT || elemT->isNone()) {
+                        diag_.error(fi->loc, "container '" + iterT->obj->name + "' element accessor returns 'none'");
+                        break;
+                    }
+                    RuntimeForInInfo rfi;
+                    rfi.iterType = iterT;
+                    rfi.elemType = elemT;
+                    rfi.varCName = fi->varName;
+                    rfi.isInOut = false;
+                    rfi.isContainer = true;
+                    rfi.sizeFn = sizeF->type->fn;
+                    rfi.atFn = atF->type->fn;
+                    info_.runtimeForIn[fi.get()] = rfi;
+
+                    pushScope();
+                    VarSymbol sym;
+                    sym.name = fi->varName;
+                    sym.cName = fi->varName;
+                    sym.type = elemT;
+                    sym.declaredParentType = elemT;
+                    sym.isConst = false;
+                    declareVar(std::move(sym));
+                    if (fi->body) analyzeStmt(fi->body, curFunc);
+                    popScope();
+                    break;
+                }
+            }
+            diag_.error(stmt->loc, "'for (x in y)' requires an array, a container with 'size()' and 'at()'/'operator[]', or '<object>.fields'");
             break;
         }
         case Stmt::Kind::Break:
@@ -1271,7 +1349,7 @@ std::vector<StmtPtr> Sema::pruneCompileTimeBranches(const std::vector<StmtPtr>& 
             continue;
         } else if (st->kind == Stmt::Kind::ForIn) {
             auto fi = std::static_pointer_cast<ForInStmt>(st);
-            out.push_back(std::make_shared<ForInStmt>(fi->loc, fi->varName, cloneExprShallow(fi->iterable), fi->body));
+            out.push_back(std::make_shared<ForInStmt>(fi->loc, fi->varName, cloneExprShallow(fi->iterable), fi->body, fi->isInOut));
             continue;
         } else if (st->kind == Stmt::Kind::Expr) {
             auto es = std::static_pointer_cast<ExprStmt>(st);
@@ -1783,18 +1861,30 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 break;
             }
 
-            // Check for `obj[idx] = val` via `operator[]=` (`__op_index_set`)
-            if (ae->op == AssignOp::Assign && ae->target && ae->target->kind == Expr::Kind::Index) {
+            // Check for `obj[idx] = val` or `obj[idx] += val` via `operator[]=` (`__op_index_set`)
+            if (ae->target && ae->target->kind == Expr::Kind::Index) {
                 auto ie = std::static_pointer_cast<IndexExpr>(ae->target);
                 auto objIt = info_.exprTypes.find(ie->object.get());
                 if (objIt != info_.exprTypes.end() && objIt->second && objIt->second->isObject() && objIt->second->obj) {
-                    if (const auto* opf = objIt->second->obj->findField("__op_index_set")) {
-                        if (opf->type && opf->type->isFunc() && opf->type->fn) {
+                    const auto* setF = objIt->second->obj->findField("__op_index_set");
+                    if (setF && setF->type && setF->type->isFunc() && setF->type->fn) {
+                        if (ae->op == AssignOp::Assign) {
                             analyzeExpr(ae->value, curFunc);
-                            analyzeFuncBody(opf->type->fn);
-                            info_.assignOp[ae.get()] = opf->type->fn;
-                            result = opf->type->fn->returnType ? opf->type->fn->returnType : Type::makeScalar(ScalarKind::Void);
+                            analyzeFuncBody(setF->type->fn);
+                            info_.assignOp[ae.get()] = setF->type->fn;
+                            result = setF->type->fn->returnType ? setF->type->fn->returnType : Type::makeScalar(ScalarKind::Void);
                             break;
+                        } else {
+                            const auto* getF = objIt->second->obj->findField("__op_index");
+                            if (!getF) getF = objIt->second->obj->findField("at");
+                            if (getF && getF->type && getF->type->isFunc() && getF->type->fn) {
+                                analyzeExpr(ae->value, curFunc);
+                                analyzeFuncBody(getF->type->fn);
+                                analyzeFuncBody(setF->type->fn);
+                                info_.indexCompoundOp[ae.get()] = {getF->type->fn, setF->type->fn};
+                                result = getF->type->fn->returnType ? getF->type->fn->returnType : lt;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1810,7 +1900,7 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 break;
             }
 
-            // Check for object operator= / operator+= / operator-= / operator*= / operator/=
+            // Check for object operator= / compound assignment operators
             if (lt && lt->isObject() && lt->obj) {
                 TypePtr rt = analyzeExpr(ae->value, curFunc);
                 std::string opName;
@@ -1819,6 +1909,12 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 else if (ae->op == AssignOp::SubAssign) opName = "__op_sub_assign";
                 else if (ae->op == AssignOp::MulAssign) opName = "__op_mul_assign";
                 else if (ae->op == AssignOp::DivAssign) opName = "__op_div_assign";
+                else if (ae->op == AssignOp::ModAssign) opName = "__op_mod_assign";
+                else if (ae->op == AssignOp::BitAndAssign) opName = "__op_bitand_assign";
+                else if (ae->op == AssignOp::BitOrAssign) opName = "__op_bitor_assign";
+                else if (ae->op == AssignOp::BitXorAssign) opName = "__op_bitxor_assign";
+                else if (ae->op == AssignOp::ShlAssign) opName = "__op_shl_assign";
+                else if (ae->op == AssignOp::ShrAssign) opName = "__op_shr_assign";
 
                 if (!opName.empty()) {
                     if (const auto* opf = lt->obj->findField(opName)) {
@@ -1828,6 +1924,10 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                             result = opf->type->fn->returnType ? opf->type->fn->returnType : lt;
                             break;
                         }
+                    } else if (ae->op != AssignOp::Assign) {
+                        diag_.error(ae->loc, "object '" + lt->obj->name + "' does not define compound assignment operator");
+                        result = lt;
+                        break;
                     }
                 }
                 if (rt && rt->isObject() && !typesExactMatch(lt, rt)) {
@@ -2088,8 +2188,21 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
         }
         case Expr::Kind::ArrayLit: {
             auto al = std::static_pointer_cast<ArrayLitExpr>(expr);
-            for (const auto& el : al->elements) analyzeExpr(el, curFunc);
-            result = Type::makeScalar(ScalarKind::Void);
+            TypePtr elemT = nullptr;
+            for (const auto& el : al->elements) {
+                TypePtr et = analyzeExpr(el, curFunc);
+                if (!elemT && et) elemT = et;
+            }
+            if (elemT && !al->elements.empty()) {
+                auto ap = std::make_shared<ArrayProto>();
+                ap->name = "array_lit";
+                ap->elemType = elemT;
+                ap->hasStaticLen = true;
+                ap->staticLen = static_cast<int64_t>(al->elements.size());
+                result = Type::makeArray(registerArray(ap));
+            } else {
+                result = Type::makeScalar(ScalarKind::Void);
+            }
             break;
         }
         default:
@@ -2503,6 +2616,59 @@ ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
                 argVals.push_back(std::move(av));
             }
             return evalFuncCallConst(calleeVal.asType()->fn, argVals, ce->loc, ctx);
+        }
+        case Expr::Kind::Assign: {
+            auto ae = std::static_pointer_cast<AssignExpr>(expr);
+            if (!ae->target || ae->target->kind != Expr::Kind::Ident) {
+                ctx.aborted = true;
+                return none;
+            }
+            std::string vname = std::static_pointer_cast<IdentExpr>(ae->target)->name;
+            ConstVal rhs = evalExprConst(ae->value, ctx);
+            if (ctx.aborted || !rhs.isKnown()) return none;
+            ConstVal* lhs = ctx.lookup(vname);
+            if (!lhs) { ctx.aborted = true; return none; }
+            if (ae->op == AssignOp::Assign) {
+                *lhs = rhs;
+                return *lhs;
+            }
+            if ((lhs->isInt() || lhs->isDouble()) && (rhs.isInt() || rhs.isDouble())) {
+                if (lhs->isDouble() || rhs.isDouble()) {
+                    double a = lhs->isDouble() ? lhs->asDouble() : static_cast<double>(lhs->asInt());
+                    double b = rhs.isDouble() ? rhs.asDouble() : static_cast<double>(rhs.asInt());
+                    double r = a;
+                    switch (ae->op) {
+                        case AssignOp::AddAssign: r = a + b; break;
+                        case AssignOp::SubAssign: r = a - b; break;
+                        case AssignOp::MulAssign: r = a * b; break;
+                        case AssignOp::DivAssign: if (b == 0.0) { ctx.aborted = true; return none; } r = a / b; break;
+                        default: ctx.aborted = true; return none;
+                    }
+                    lhs->data = r;
+                    return *lhs;
+                } else {
+                    int64_t a = lhs->asInt();
+                    int64_t b = rhs.asInt();
+                    int64_t r = a;
+                    switch (ae->op) {
+                        case AssignOp::AddAssign: r = a + b; break;
+                        case AssignOp::SubAssign: r = a - b; break;
+                        case AssignOp::MulAssign: r = a * b; break;
+                        case AssignOp::DivAssign: if (b == 0) { ctx.aborted = true; return none; } r = a / b; break;
+                        case AssignOp::ModAssign: if (b == 0) { ctx.aborted = true; return none; } r = a % b; break;
+                        case AssignOp::BitAndAssign: r = a & b; break;
+                        case AssignOp::BitOrAssign:  r = a | b; break;
+                        case AssignOp::BitXorAssign: r = a ^ b; break;
+                        case AssignOp::ShlAssign:    r = a << b; break;
+                        case AssignOp::ShrAssign:    r = a >> b; break;
+                        default: ctx.aborted = true; return none;
+                    }
+                    lhs->data = r;
+                    return *lhs;
+                }
+            }
+            ctx.aborted = true;
+            return none;
         }
         default:
             ctx.aborted = true;

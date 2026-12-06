@@ -1,0 +1,133 @@
+// Test 16: Compound Assignments (+=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=) & Runtime for-in
+#include <io.yvpl>
+#include <vector.yvpl>
+#include <string.yvpl>
+#include <deque.yvpl>
+
+const func computeFixed = (int start) {
+    int acc = start;
+    acc += 5;
+    acc *= 2;
+    acc -= 4;
+    acc /= 2;
+    acc <<= 1;
+    acc |= 1;
+    return acc;
+};
+
+object Point = {
+    int x : 0,
+    int y : 0
+};
+
+func main = () {
+    // 1. Scalar compound assignments (arithmetic + bitwise)
+    int a = 10;
+    a += 5;   assert(a == 15);
+    a -= 3;   assert(a == 12);
+    a *= 4;   assert(a == 48);
+    a /= 6;   assert(a == 8);
+    a %= 5;   assert(a == 3);
+    a <<= 3;  assert(a == 24);
+    a >>= 1;  assert(a == 12);
+    a |= 3;   assert(a == 15);
+    a &= 10;  assert(a == 10);
+    a ^= 6;   assert(a == 12);
+
+    double d = 2.5;
+    d += 1.5; assert(d == 4.0);
+    d *= 2.5; assert(d == 10.0);
+    d -= 2.0; assert(d == 8.0);
+    d /= 4.0; assert(d == 2.0);
+
+    // 2. Compile-time `fixed` evaluation with compound assignments
+    fixed int ct = computeFixed(10); // (((10+5)*2 - 4)/2) << 1 | 1 = (13 << 1) | 1 = 27
+    assert(ct == 27);
+
+    // 3. Compound assignment on object fields & dynamic Tier 3 object fields
+    Point pt = { x: 4, y: 7 };
+    pt.x += 6;
+    pt.y *= 3;
+    assert(pt.x == 10 && pt.y == 21);
+
+    int cond = readInput();
+    object dyn = { int x: 5 };
+    if (cond == 1) {
+        dyn = dyn { int z: 10 };
+    }
+    dyn.x += 15;
+    assert(dyn.x == 20);
+
+    // 4. Runtime `for (x in ...)` over static array literal & named static array + `inout`
+    int litSum = 0;
+    for (v in [10, 20, 30]) {
+        litSum += v;
+    }
+    assert(litSum == 60);
+
+    array Int4 = { type: int, len: 4 };
+    Int4 nums = [1, 2, 3, 4];
+    for (inout x in nums) {
+        x *= 10;
+    }
+    int numSum = 0;
+    for (x in nums) {
+        numSum += x;
+    }
+    assert(numSum == 100);
+
+    // 5. Runtime `for (x in ...)` & `for (inout x in ...)` over Tier 3 dynamic heap array
+    int n = 4;
+    array dynArr = { type: int, len: n };
+    for (int i = 0; i < n; ++i) {
+        dynArr[i] = i + 1;
+    }
+    for (inout x in dynArr) {
+        x += 10;
+    }
+    int dynSum = 0;
+    for (x in dynArr) {
+        dynSum += x;
+    }
+    assert(dynSum == 50); // 11+12+13+14
+
+    // 6. Compound assignment on `Vector(int)` elements (`vec[i] += ...`) + `for (x in vec)`
+    fixed object IntVec = Vector(int);
+    IntVec vec;
+    vec.push(2);
+    vec.push(4);
+    vec.push(6);
+    vec[1] += 10;
+    vec[2] *= 2;
+    assert(vec[1] == 14 && vec[2] == 12);
+
+    int vecSum = 0;
+    for (x in vec) {
+        vecSum += x;
+    }
+    assert(vecSum == 28); // 2 + 14 + 12
+
+    // 7. Runtime `for (ch in str)` over `String`
+    String s;
+    s = "ABC";
+    int charSum = 0;
+    for (ch in s) {
+        charSum += (int)ch;
+    }
+    assert(charSum == 65 + 66 + 67);
+
+    // 8. Runtime `for (x in dq)` over `Deque(int)`
+    fixed object IntDeque = Deque(int);
+    IntDeque dq;
+    dq.pushBack(5);
+    dq.pushFront(3);
+    dq.pushBack(7);
+    int dqSum = 0;
+    for (x in dq) {
+        dqSum += x;
+    }
+    assert(dqSum == 15);
+
+    print(object { "Test 16 (Compound Assign & Runtime for-in) PASSED" });
+    return 0;
+};

@@ -104,7 +104,7 @@ From highest to lowest precedence (matching C++):
 | 12 | Logical AND | `&&` |
 | 13 | Logical OR | `\|\|` |
 | 14 | Ternary | `cond ? expr1 : expr2` |
-| 15 | Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `%=` |
+| 15 | Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=` |
 
 ### C-Style Scalar Casts
 ```c
@@ -136,6 +136,11 @@ for (int i = 0; i < 10; ++i) {
     if (i == 5) { continue; }
     if (i == 8) { break; }
 }
+
+// Runtime For-In loop (arrays, array literals, and containers with `size()` + `at()`/`get()`/`operator[]`)
+for (v in [10, 20, 30]) { sum += v; }
+for (inout x in nums)   { x *= 2; }      // in-place mutable iteration over mutable arrays
+for (x in vec)          { total += x; }  // works on Vector, String, Deque, or custom containers
 
 // Compile-time For-In loop (metaprogramming over object fields)
 for (field in Template.fields) {

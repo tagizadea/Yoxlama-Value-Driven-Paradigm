@@ -65,12 +65,17 @@ enum class TokenKind {
     Bang,       // !
     Tilde,      // ~
 
-    Assign,       // =
-    PlusAssign,   // +=
-    MinusAssign,  // -=
-    StarAssign,   // *=
-    SlashAssign,  // /=
-    PercentAssign,// %=
+    Assign,        // =
+    PlusAssign,    // +=
+    MinusAssign,   // -=
+    StarAssign,    // *=
+    SlashAssign,   // /=
+    PercentAssign, // %=
+    AmpAssign,     // &=
+    PipeAssign,    // |=
+    CaretAssign,   // ^=
+    LShiftAssign,  // <<=
+    RShiftAssign,  // >>=
 
     Eq,         // ==
     Neq,        // !=
@@ -151,6 +156,11 @@ inline const char* tokenKindName(TokenKind k) {
         case TokenKind::StarAssign: return "'*='";
         case TokenKind::SlashAssign: return "'/='";
         case TokenKind::PercentAssign: return "'%='";
+        case TokenKind::AmpAssign: return "'&='";
+        case TokenKind::PipeAssign: return "'|='";
+        case TokenKind::CaretAssign: return "'^='";
+        case TokenKind::LShiftAssign: return "'<<='";
+        case TokenKind::RShiftAssign: return "'>>='";
         case TokenKind::Eq: return "'=='";
         case TokenKind::Neq: return "'!='";
         case TokenKind::Lt: return "'<'";

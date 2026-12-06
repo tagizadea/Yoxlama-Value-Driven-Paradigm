@@ -236,7 +236,10 @@ std::vector<Token> Lexer::tokenize() {
             case '.': tokens.push_back({TokenKind::Dot, ".", loc}); break;
             case '?': tokens.push_back({TokenKind::Question, "?", loc}); break;
             case '~': tokens.push_back({TokenKind::Tilde, "~", loc}); break;
-            case '^': tokens.push_back({TokenKind::Caret, "^", loc}); break;
+            case '^':
+                if (peek() == '=') { advance(); tokens.push_back({TokenKind::CaretAssign, "^=", loc}); }
+                else tokens.push_back({TokenKind::Caret, "^", loc});
+                break;
             case '+':
                 if (peek() == '+') { advance(); tokens.push_back({TokenKind::PlusPlus, "++", loc}); }
                 else if (peek() == '=') { advance(); tokens.push_back({TokenKind::PlusAssign, "+=", loc}); }
@@ -339,20 +342,30 @@ std::vector<Token> Lexer::tokenize() {
                     break;
                 }
                 if (peek() == '=') { advance(); tokens.push_back({TokenKind::Le, "<=", loc}); }
-                else if (peek() == '<') { advance(); tokens.push_back({TokenKind::LShift, "<<", loc}); }
+                else if (peek() == '<') {
+                    advance();
+                    if (peek() == '=') { advance(); tokens.push_back({TokenKind::LShiftAssign, "<<=", loc}); }
+                    else tokens.push_back({TokenKind::LShift, "<<", loc});
+                }
                 else tokens.push_back({TokenKind::Lt, "<", loc});
                 break;
             case '>':
                 if (peek() == '=') { advance(); tokens.push_back({TokenKind::Ge, ">=", loc}); }
-                else if (peek() == '>') { advance(); tokens.push_back({TokenKind::RShift, ">>", loc}); }
+                else if (peek() == '>') {
+                    advance();
+                    if (peek() == '=') { advance(); tokens.push_back({TokenKind::RShiftAssign, ">>=", loc}); }
+                    else tokens.push_back({TokenKind::RShift, ">>", loc});
+                }
                 else tokens.push_back({TokenKind::Gt, ">", loc});
                 break;
             case '&':
                 if (peek() == '&') { advance(); tokens.push_back({TokenKind::AndAnd, "&&", loc}); }
+                else if (peek() == '=') { advance(); tokens.push_back({TokenKind::AmpAssign, "&=", loc}); }
                 else tokens.push_back({TokenKind::Amp, "&", loc});
                 break;
             case '|':
                 if (peek() == '|') { advance(); tokens.push_back({TokenKind::OrOr, "||", loc}); }
+                else if (peek() == '=') { advance(); tokens.push_back({TokenKind::PipeAssign, "|=", loc}); }
                 else tokens.push_back({TokenKind::Pipe, "|", loc});
                 break;
             default:

@@ -1,0 +1,9 @@
+// Negative test: cannot iterate with `inout` over a `const` array
+func main = () {
+    array Int3 = { type: int, len: 3 };
+    const Int3 nums = [1, 2, 3];
+    for (inout x in nums) {
+        x += 1;
+    }
+    return 0;
+};

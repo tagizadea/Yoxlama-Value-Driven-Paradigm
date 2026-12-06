@@ -325,14 +325,25 @@ StmtPtr Parser::parseForStmt() {
     auto loc = expect(TokenKind::KwFor, "expected 'for'").loc;
     expect(TokenKind::LParen, "expected '(' after 'for'");
 
-    // Check for `for (ident in expr)`
+    // Check for `for ([in | inout] ident in expr)`
+    if ((check(TokenKind::KwInout) || check(TokenKind::KwIn)) &&
+        check(TokenKind::Ident, 1) && check(TokenKind::KwIn, 2)) {
+        bool isInOut = match(TokenKind::KwInout);
+        if (!isInOut) advance(); // consume 'in'
+        std::string varName = advance().text;
+        advance(); // consume 'in'
+        auto iterable = parseExpr();
+        expect(TokenKind::RParen, "expected ')' after for-in expression");
+        auto body = parseStmt();
+        return std::make_shared<ForInStmt>(loc, std::move(varName), std::move(iterable), std::move(body), isInOut);
+    }
     if (check(TokenKind::Ident) && check(TokenKind::KwIn, 1)) {
         std::string varName = advance().text;
         advance(); // consume 'in'
         auto iterable = parseExpr();
         expect(TokenKind::RParen, "expected ')' after for-in expression");
         auto body = parseStmt();
-        return std::make_shared<ForInStmt>(loc, std::move(varName), std::move(iterable), std::move(body));
+        return std::make_shared<ForInStmt>(loc, std::move(varName), std::move(iterable), std::move(body), false);
     }
 
     StmtPtr init = nullptr;
@@ -387,6 +398,11 @@ ExprPtr Parser::parseAssign() {
     else if (match(TokenKind::StarAssign)) op = AssignOp::MulAssign;
     else if (match(TokenKind::SlashAssign)) op = AssignOp::DivAssign;
     else if (match(TokenKind::PercentAssign)) op = AssignOp::ModAssign;
+    else if (match(TokenKind::AmpAssign)) op = AssignOp::BitAndAssign;
+    else if (match(TokenKind::PipeAssign)) op = AssignOp::BitOrAssign;
+    else if (match(TokenKind::CaretAssign)) op = AssignOp::BitXorAssign;
+    else if (match(TokenKind::LShiftAssign)) op = AssignOp::ShlAssign;
+    else if (match(TokenKind::RShiftAssign)) op = AssignOp::ShrAssign;
     else return lhs;
 
     auto rhs = parseAssign();
@@ -788,6 +804,12 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
                         else if (match(TokenKind::MinusAssign)) item.name = "__op_sub_assign";
                         else if (match(TokenKind::StarAssign)) item.name = "__op_mul_assign";
                         else if (match(TokenKind::SlashAssign)) item.name = "__op_div_assign";
+                        else if (match(TokenKind::PercentAssign)) item.name = "__op_mod_assign";
+                        else if (match(TokenKind::AmpAssign)) item.name = "__op_bitand_assign";
+                        else if (match(TokenKind::PipeAssign)) item.name = "__op_bitor_assign";
+                        else if (match(TokenKind::CaretAssign)) item.name = "__op_bitxor_assign";
+                        else if (match(TokenKind::LShiftAssign)) item.name = "__op_shl_assign";
+                        else if (match(TokenKind::RShiftAssign)) item.name = "__op_shr_assign";
                         else if (match(TokenKind::Plus)) item.name = "__op_add";
                         else if (match(TokenKind::Minus)) item.name = "__op_sub";
                         else if (match(TokenKind::Star)) item.name = "__op_mul";

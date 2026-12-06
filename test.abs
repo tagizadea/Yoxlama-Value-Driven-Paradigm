@@ -68,6 +68,7 @@ run_pos_test("14_none_and_optional_recursive", "tests/14_none_and_optional_recur
 run_pos_test("15_ambiguity_fixes_in0", "tests/15_ambiguity_fixes.yvpl", true, "0", 0)
 run_pos_test("15_ambiguity_fixes_in1", "tests/15_ambiguity_fixes.yvpl", true, "1", 0)
 run_pos_test("15_ambiguity_fixes_in2_panic", "tests/15_ambiguity_fixes.yvpl", true, "2", 1)
+run_pos_test("16_compound_assign_and_for_in", "tests/16_compound_assign_and_for_in.yvpl", true, "0", 0)
 
 print("=== Running Negative Compile-Error Tests ===", endl)
 run_err_test("err_atomic_scalar", "tests/errors/err_atomic_scalar.yvpl")
@@ -83,6 +84,7 @@ run_err_test("err_take_reverts_to_parent", "tests/errors/err_take_reverts_to_par
 run_err_test("err_self_outside_object", "tests/errors/err_self_outside_object.yvpl")
 run_err_test("err_recursive_infinite_size", "tests/errors/err_recursive_infinite_size.yvpl")
 run_err_test("err_slot_brace_scope", "tests/errors/err_slot_brace_scope.yvpl")
+run_err_test("err_for_in_inout_const", "tests/errors/err_for_in_inout_const.yvpl")
 
 remove("build/tests/.rc")
 

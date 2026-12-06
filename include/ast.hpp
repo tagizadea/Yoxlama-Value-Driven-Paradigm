@@ -39,7 +39,12 @@ enum class AssignOp {
     SubAssign,
     MulAssign,
     DivAssign,
-    ModAssign
+    ModAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign
 };
 
 struct ParamDecl {
@@ -331,8 +336,9 @@ struct ForInStmt : Stmt {
     std::string varName;
     ExprPtr iterable;
     StmtPtr body;
-    ForInStmt(SourceLoc l, std::string v, ExprPtr it, StmtPtr b)
-        : Stmt(Kind::ForIn, std::move(l)), varName(std::move(v)), iterable(std::move(it)), body(std::move(b)) {}
+    bool isInOut = false;
+    ForInStmt(SourceLoc l, std::string v, ExprPtr it, StmtPtr b, bool inout = false)
+        : Stmt(Kind::ForIn, std::move(l)), varName(std::move(v)), iterable(std::move(it)), body(std::move(b)), isInOut(inout) {}
 };
 
 struct BreakStmt : Stmt {

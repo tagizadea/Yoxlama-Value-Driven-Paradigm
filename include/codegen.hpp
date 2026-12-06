@@ -57,6 +57,7 @@ private:
     std::vector<std::vector<LocalVar>> localScopes_;
     std::unordered_map<const Type*, std::string> dynFuncTypeNames_;
     int nextDynFuncId_ = 1;
+    int nextForInId_ = 1;
 };
 
 } // namespace yvpl

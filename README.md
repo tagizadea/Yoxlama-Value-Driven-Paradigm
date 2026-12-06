@@ -188,6 +188,7 @@ fn main = () {
 │   ├── 13_rbtree_map_set.yvpl             # Arena-backed Red-Black Tree Map(K, V) & Set(T) stress test
 │   ├── 14_none_and_optional_recursive.yvpl # `none` unit type, stack `int?`, recursive `Node?` & `TreeNode?`
 │   ├── 15_ambiguity_fixes.yvpl            # Ternary vs `Type?`, `<c>`/`<asm>`, runtime clone, conditional `take`, slot scopes
+│   ├── 16_compound_assign_and_for_in.yvpl # Compound assignments (+=..>>=), `vec[i] +=`, runtime `for-in` & `inout`
 │   └── errors/                            # Negative compile-time safety tests
 │       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
 │       ├── err_const_mut.yvpl             # Rejects mutating const values
@@ -201,7 +202,8 @@ fn main = () {
 │       ├── err_take_reverts_to_parent.yvpl # Rejects accessing fields removed by static `take`
 │       ├── err_self_outside_object.yvpl   # Rejects `self` outside object method context
 │       ├── err_recursive_infinite_size.yvpl # Rejects unboxed infinite-size recursive objects
-│       └── err_slot_brace_scope.yvpl      # Rejects leaking locals out of `{ ... }` inside a slot
+│       ├── err_slot_brace_scope.yvpl      # Rejects leaking locals out of `{ ... }` inside a slot
+│       └── err_for_in_inout_const.yvpl    # Rejects `for (inout x in constArr)`
 └── vscode_ext/                            # VS Code syntax highlighting extension for .yvpl
     ├── package.json                       # Extension manifest
     ├── language-configuration.json        # Comments, brackets & indentation rules

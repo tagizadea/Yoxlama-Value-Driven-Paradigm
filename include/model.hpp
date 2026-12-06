@@ -341,6 +341,16 @@ struct VarSymbol {
     bool isPrototypeOnly = false; // true for pure type/prototype declarations with no runtime storage needed
 };
 
+struct RuntimeForInInfo {
+    TypePtr iterType;
+    TypePtr elemType;
+    std::string varCName;
+    bool isInOut = false;
+    bool isContainer = false;
+    FuncProtoPtr sizeFn;
+    FuncProtoPtr atFn;
+};
+
 // Annotations attached to AST nodes by Sema for CodeGen
 struct SemaInfo {
     std::unordered_map<const Expr*, TypePtr> exprTypes;
@@ -353,11 +363,13 @@ struct SemaInfo {
     std::unordered_map<const AssignExpr*, bool> isDynFuncAssign;
     std::unordered_map<const MemberExpr*, bool> isDynObjMember;
     std::unordered_map<const ForInStmt*, std::vector<StmtPtr>> unrolledForIn;
+    std::unordered_map<const ForInStmt*, RuntimeForInInfo> runtimeForIn;
 
     // Operator overloading desugaring annotations
     std::unordered_map<const DeclStmt*, FuncProtoPtr> declAssignOp;
     std::unordered_map<const DeclStmt*, std::string> runtimeCloneSource; // mutable local object clone (`a.x = 99; a b;`)
     std::unordered_map<const AssignExpr*, FuncProtoPtr> assignOp;
+    std::unordered_map<const AssignExpr*, std::pair<FuncProtoPtr, FuncProtoPtr>> indexCompoundOp; // (getFn, setFn) for `vec[i] += val`
     std::unordered_map<const BinaryExpr*, FuncProtoPtr> binaryOp;
     std::unordered_map<const IndexExpr*, FuncProtoPtr> indexOp;
 

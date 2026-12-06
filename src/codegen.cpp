@@ -655,6 +655,116 @@ void CCodeGen::emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc) {
                 for (const auto& s : it->second) {
                     emitStmt(s, curFunc);
                 }
+                break;
+            }
+            auto rit = sema_.runtimeForIn.find(fi.get());
+            if (rit != sema_.runtimeForIn.end()) {
+                const auto& rfi = rit->second;
+                int id = nextForInId_++;
+                std::string iterPtr = "_yvpl_iter_" + std::to_string(id);
+                std::string iterVal = "_yvpl_iter_val_" + std::to_string(id);
+                std::string lenVar = "_yvpl_len_" + std::to_string(id);
+                std::string idxVar = "_yvpl_idx_" + std::to_string(id);
+                std::string iterC = cTypeName(rfi.iterType);
+                std::string elemC = cTypeName(rfi.elemType);
+
+                emitIndent();
+                out_ << "{\n";
+                ++indent_;
+                pushLocalScope();
+
+                bool isLValue = (fi->iterable->kind == Expr::Kind::Ident ||
+                                 fi->iterable->kind == Expr::Kind::Member ||
+                                 fi->iterable->kind == Expr::Kind::Index);
+                if (isLValue) {
+                    emitIndent();
+                    out_ << (rfi.isInOut ? "" : "const ") << iterC << "* " << iterPtr << " = &(" << emitExpr(fi->iterable, curFunc) << ");\n";
+                } else {
+                    emitIndent();
+                    out_ << iterC << " " << iterVal << " = " << emitExpr(fi->iterable, curFunc) << ";\n";
+                    LocalVar iterLv;
+                    iterLv.name = iterVal;
+                    iterLv.type = rfi.iterType;
+                    iterLv.isPointer = false;
+                    iterLv.needsCleanup = (rfi.iterType->isArray() && rfi.iterType->arr && !rfi.iterType->arr->hasStaticLen) ||
+                                          (rfi.iterType->isObject() && rfi.iterType->obj && rfi.iterType->obj->hasDynamicResources()) ||
+                                          rfi.iterType->isDynObject();
+                    localScopes_.back().push_back(std::move(iterLv));
+                    emitIndent();
+                    out_ << "const " << iterC << "* " << iterPtr << " = &" << iterVal << ";\n";
+                }
+
+                emitIndent();
+                if (!rfi.isContainer && rfi.iterType->isArray() && rfi.iterType->arr) {
+                    if (rfi.iterType->arr->hasStaticLen) {
+                        out_ << "int64_t " << lenVar << " = " << rfi.iterType->arr->staticLen << ";\n";
+                    } else {
+                        out_ << "int64_t " << lenVar << " = " << iterPtr << "->len;\n";
+                    }
+                } else {
+                    std::string selfArg = iterPtr;
+                    if (rfi.sizeFn && !rfi.sizeFn->params.empty() && rfi.sizeFn->params[0].type && rfi.sizeFn->params[0].type->isObject()) {
+                        selfArg = emitObjectPtrCast(iterPtr, rfi.iterType->obj, rfi.sizeFn->params[0].type->obj, true);
+                    }
+                    out_ << "int64_t " << lenVar << " = (int64_t)" << rfi.sizeFn->cName << "(" << selfArg << ");\n";
+                }
+
+                emitIndent();
+                out_ << "for (int64_t " << idxVar << " = 0; " << idxVar << " < " << lenVar << "; ++" << idxVar << ") {\n";
+                ++indent_;
+                pushLocalScope();
+
+                LocalVar lv;
+                lv.name = rfi.varCName;
+                lv.type = rfi.elemType;
+                lv.isPointer = rfi.isInOut;
+                lv.needsCleanup = !rfi.isInOut && (
+                    (rfi.elemType->isArray() && rfi.elemType->arr && !rfi.elemType->arr->hasStaticLen) ||
+                    (rfi.elemType->isObject() && rfi.elemType->obj && rfi.elemType->obj->hasDynamicResources()) ||
+                    rfi.elemType->isDynObject() ||
+                    (rfi.elemType->isOptional() && rfi.elemType->optIsHeap)
+                );
+
+                emitIndent();
+                if (!rfi.isContainer && rfi.iterType->isArray() && rfi.iterType->arr) {
+                    std::string elemAccess = rfi.iterType->arr->hasStaticLen
+                        ? (iterPtr + "->data[" + idxVar + "]")
+                        : ("((" + elemC + "*)" + iterPtr + "->ptr)[" + idxVar + "]");
+                    if (rfi.isInOut) {
+                        out_ << elemC << "* " << rfi.varCName << " = &(" << elemAccess << ");\n";
+                    } else if (rfi.elemType->isObject() && rfi.elemType->obj && rfi.elemType->obj->hasDynamicResources()) {
+                        out_ << elemC << " " << rfi.varCName << " = yvpl_copy_obj_" << rfi.elemType->obj->id << "(&(" << elemAccess << "));\n";
+                    } else if (rfi.elemType->isArray() && rfi.elemType->arr && !rfi.elemType->arr->hasStaticLen) {
+                        out_ << elemC << " " << rfi.varCName << " = yvpl_array_copy(" << elemAccess << ");\n";
+                    } else {
+                        out_ << elemC << " " << rfi.varCName << " = " << elemAccess << ";\n";
+                    }
+                } else {
+                    std::string selfArg = iterPtr;
+                    if (rfi.atFn && !rfi.atFn->params.empty() && rfi.atFn->params[0].type && rfi.atFn->params[0].type->isObject()) {
+                        selfArg = emitObjectPtrCast(iterPtr, rfi.iterType->obj, rfi.atFn->params[0].type->obj, true);
+                    }
+                    out_ << elemC << " " << rfi.varCName << " = " << rfi.atFn->cName << "(" << selfArg << ", (int32_t)" << idxVar << ");\n";
+                }
+                localScopes_.back().push_back(std::move(lv));
+
+                if (fi->body && fi->body->kind == Stmt::Kind::Block) {
+                    for (const auto& s : std::static_pointer_cast<BlockStmt>(fi->body)->stmts) {
+                        emitStmt(s, curFunc);
+                    }
+                } else if (fi->body) {
+                    emitStmt(fi->body, curFunc);
+                }
+
+                popLocalScope(true);
+                --indent_;
+                emitIndent();
+                out_ << "}\n";
+
+                popLocalScope(true);
+                --indent_;
+                emitIndent();
+                out_ << "}\n";
             }
             break;
         }
@@ -1224,6 +1334,63 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
         }
         case Expr::Kind::Assign: {
             auto ae = std::static_pointer_cast<AssignExpr>(expr);
+            // Compound index assignment: `vec[i] += val` via `operator[]` + `operator[]=`
+            auto idxCompIt = sema_.indexCompoundOp.find(ae.get());
+            if (idxCompIt != sema_.indexCompoundOp.end() && ae->target->kind == Expr::Kind::Index) {
+                auto ie = std::static_pointer_cast<IndexExpr>(ae->target);
+                auto getFn = idxCompIt->second.first;
+                auto setFn = idxCompIt->second.second;
+                const char* binOp = "+";
+                switch (ae->op) {
+                    case AssignOp::AddAssign: binOp = "+"; break;
+                    case AssignOp::SubAssign: binOp = "-"; break;
+                    case AssignOp::MulAssign: binOp = "*"; break;
+                    case AssignOp::DivAssign: binOp = "/"; break;
+                    case AssignOp::ModAssign: binOp = "%"; break;
+                    case AssignOp::BitAndAssign: binOp = "&"; break;
+                    case AssignOp::BitOrAssign: binOp = "|"; break;
+                    case AssignOp::BitXorAssign: binOp = "^"; break;
+                    case AssignOp::ShlAssign: binOp = "<<"; break;
+                    case AssignOp::ShrAssign: binOp = ">>"; break;
+                    default: binOp = "+"; break;
+                }
+                std::string idxStr = emitArgForParam(ie->index, getFn->params[1], curFunc);
+                std::string curVal = getFn->cName + "(" + emitArgForParam(ie->object, getFn->params[0], curFunc) + ", " + idxStr + ")";
+                std::string newVal = "(" + curVal + " " + binOp + " " + emitExpr(ae->value, curFunc) + ")";
+                return setFn->cName + "(" + emitArgForParam(ie->object, setFn->params[0], curFunc) + ", " + idxStr + ", " + newVal + ")";
+            }
+
+            // Dynamic object member assignment / compound assignment: `dyn.x = 5;` / `dyn.x += 5;`
+            if (ae->target && ae->target->kind == Expr::Kind::Member) {
+                auto me = std::static_pointer_cast<MemberExpr>(ae->target);
+                if (sema_.isDynObjMember.count(me.get())) {
+                    std::string objStr = emitExpr(me->object, curFunc);
+                    auto ltIt = sema_.exprTypes.find(me.get());
+                    bool isDbl = (ltIt != sema_.exprTypes.end() && ltIt->second && ltIt->second->isScalar() && ltIt->second->scalar == ScalarKind::Double);
+                    std::string setter = isDbl ? "yvpl_dyn_set_f64" : "yvpl_dyn_set_i32";
+                    std::string getter = isDbl ? "yvpl_dyn_get_f64" : "yvpl_dyn_get_i32";
+                    std::string rhs = emitExpr(ae->value, curFunc);
+                    if (ae->op == AssignOp::Assign) {
+                        return setter + "(&(" + objStr + "), \"" + me->member + "\", " + rhs + ")";
+                    }
+                    const char* binOp = "+";
+                    switch (ae->op) {
+                        case AssignOp::AddAssign: binOp = "+"; break;
+                        case AssignOp::SubAssign: binOp = "-"; break;
+                        case AssignOp::MulAssign: binOp = "*"; break;
+                        case AssignOp::DivAssign: binOp = "/"; break;
+                        case AssignOp::ModAssign: binOp = "%"; break;
+                        case AssignOp::BitAndAssign: binOp = "&"; break;
+                        case AssignOp::BitOrAssign: binOp = "|"; break;
+                        case AssignOp::BitXorAssign: binOp = "^"; break;
+                        case AssignOp::ShlAssign: binOp = "<<"; break;
+                        case AssignOp::ShrAssign: binOp = ">>"; break;
+                        default: binOp = "+"; break;
+                    }
+                    return setter + "(&(" + objStr + "), \"" + me->member + "\", (" + getter + "(&(" + objStr + "), \"" + me->member + "\") " + binOp + " " + rhs + "))";
+                }
+            }
+
             // Operator overloading: `s = "hi"`, `s += "!"`, `v[i] = x`
             auto opIt = sema_.assignOp.find(ae.get());
             if (opIt != sema_.assignOp.end()) {
@@ -1371,6 +1538,11 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
                 case AssignOp::MulAssign: op = "*="; break;
                 case AssignOp::DivAssign: op = "/="; break;
                 case AssignOp::ModAssign: op = "%="; break;
+                case AssignOp::BitAndAssign: op = "&="; break;
+                case AssignOp::BitOrAssign: op = "|="; break;
+                case AssignOp::BitXorAssign: op = "^="; break;
+                case AssignOp::ShlAssign: op = "<<="; break;
+                case AssignOp::ShrAssign: op = ">>="; break;
             }
             return "(" + emitExpr(ae->target, curFunc) + " " + op + " " + emitExpr(ae->value, curFunc) + ")";
         }
@@ -1557,6 +1729,21 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
                     first = false;
                 }
                 ss << " }";
+                return ss.str();
+            }
+            return "0";
+        }
+        case Expr::Kind::ArrayLit: {
+            auto al = std::static_pointer_cast<ArrayLitExpr>(expr);
+            auto it = sema_.exprTypes.find(expr.get());
+            if (it != sema_.exprTypes.end() && it->second && it->second->isArray() && it->second->arr && it->second->arr->hasStaticLen) {
+                std::ostringstream ss;
+                ss << "(" << cTypeName(it->second) << "){ { ";
+                for (size_t i = 0; i < al->elements.size(); ++i) {
+                    if (i > 0) ss << ", ";
+                    ss << emitExpr(al->elements[i], curFunc);
+                }
+                ss << " } }";
                 return ss.str();
             }
             return "0";
