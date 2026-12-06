@@ -220,6 +220,8 @@ void CCodeGen::emitArrayTypedefs() {
         out_ << "typedef struct YvplArr_" << arr->id << " { "
              << cTypeName(arr->elemType) << " data[" << len << "]; } YvplArr_" << arr->id
              << "; /* " << arr->name << " */\n";
+        out_ << "static YvplArr_" << arr->id << " yvpl_take_arr_" << arr->id << "(YvplArr_" << arr->id << "* _p) { "
+             << "YvplArr_" << arr->id << " _v = *_p; memset(_p, 0, sizeof(*_p)); return _v; }\n";
     }
     out_ << "\n";
 }
@@ -277,6 +279,7 @@ void CCodeGen::emitObjectHelpers() {
         std::string oid = std::to_string(obj->id);
         out_ << "static void yvpl_free_obj_" << oid << "(YvplObj_" << oid << "* _o);\n";
         out_ << "static YvplObj_" << oid << " yvpl_copy_obj_" << oid << "(const YvplObj_" << oid << "* _src);\n";
+        out_ << "static YvplObj_" << oid << " yvpl_take_obj_" << oid << "(YvplObj_" << oid << "* _p);\n";
         out_ << "static YvplObj_" << oid << "* yvpl_box_new_" << oid << "(YvplObj_" << oid << " _v);\n";
         out_ << "static void yvpl_box_free_" << oid << "(YvplObj_" << oid << "** _p);\n";
         out_ << "static YvplObj_" << oid << "* yvpl_box_copy_" << oid << "(const YvplObj_" << oid << "* _src);\n";
@@ -333,6 +336,9 @@ void CCodeGen::emitObjectHelpers() {
         out_ << "    return _dst;\n";
         out_ << "}\n\n";
 
+        out_ << "static YvplObj_" << oid << " yvpl_take_obj_" << oid << "(YvplObj_" << oid << "* _p) {\n";
+        out_ << "    YvplObj_" << oid << " _v = *_p; memset(_p, 0, sizeof(*_p)); return _v;\n";
+        out_ << "}\n";
         out_ << "static YvplObj_" << oid << "* yvpl_box_new_" << oid << "(YvplObj_" << oid << " _v) {\n";
         out_ << "    YvplObj_" << oid << "* _p = (YvplObj_" << oid << "*)malloc(sizeof(YvplObj_" << oid << "));\n";
         out_ << "    *_p = _v; return _p;\n";
@@ -428,6 +434,12 @@ void CCodeGen::emitFuncDef(const FuncProtoPtr& fn) {
         lv.type = p.type;
         lv.isPointer = (p.mode == PassMode::Inout || (p.mode == PassMode::In && p.type && p.type->isObject()));
         lv.needsCleanup = false;
+        if (p.mode == PassMode::Take && p.type) {
+            if (p.type->isObject() && p.type->obj && p.type->obj->hasDynamicResources()) lv.needsCleanup = true;
+            else if (p.type->isArray() && p.type->arr && !p.type->arr->hasStaticLen) lv.needsCleanup = true;
+            else if (p.type->isOptional() && p.type->optIsHeap) lv.needsCleanup = true;
+            else if (p.type->isDynObject()) lv.needsCleanup = true;
+        }
         localScopes_.back().push_back(std::move(lv));
     }
 
@@ -503,12 +515,25 @@ void CCodeGen::emitStmt(const StmtPtr& stmt, const FuncProtoPtr& curFunc) {
                         skipVar = std::static_pointer_cast<IdentExpr>(te->operand)->name;
                     }
                 }
+                std::string retExprStr = emitExpr(rs->value, curFunc);
+                // Issue 1 fix: returning a borrowed pointer param (`in self`, `inout self`, `in Obj`)
+                // with dynamic resources must deep-copy so caller and callee don't double-free!
+                if (rs->value->kind == Expr::Kind::Ident && curFunc->returnType &&
+                    curFunc->returnType->isObject() && curFunc->returnType->obj &&
+                    curFunc->returnType->obj->hasDynamicResources()) {
+                    std::string rname = std::static_pointer_cast<IdentExpr>(rs->value)->name;
+                    if (auto* lv = lookupLocal(rname)) {
+                        if (lv->isPointer) {
+                            retExprStr = "yvpl_copy_obj_" + std::to_string(curFunc->returnType->obj->id) + "(" + rname + ")";
+                        }
+                    }
+                }
                 std::string retC = curFunc->returnType ? cTypeName(curFunc->returnType) : "int32_t";
                 emitIndent();
                 out_ << "{\n";
                 ++indent_;
                 emitIndent();
-                out_ << retC << " _yvpl_ret = " << emitExpr(rs->value, curFunc) << ";\n";
+                out_ << retC << " _yvpl_ret = " << retExprStr << ";\n";
                 emitScopeCleanups(0, skipVar);
                 emitIndent();
                 out_ << "return _yvpl_ret;\n";
@@ -909,6 +934,26 @@ std::string CCodeGen::emitArgForParam(const ExprPtr& arg, const ResolvedParam& p
         return ptr;
     }
 
+    // Issue 2 fix: `PassMode::Take` parameter moves & zeroes caller's lvalue in O(1)
+    if (param.mode == PassMode::Take && arg->kind != Expr::Kind::Take) {
+        bool isLValue = (arg->kind == Expr::Kind::Ident || arg->kind == Expr::Kind::Member || arg->kind == Expr::Kind::Index);
+        if (isLValue && param.type) {
+            std::string opnd = emitExpr(arg, curFunc);
+            if (param.type->isObject() && param.type->obj) {
+                return "yvpl_take_obj_" + std::to_string(param.type->obj->id) + "(&(" + opnd + "))";
+            }
+            if (param.type->isArray() && param.type->arr && !param.type->arr->hasStaticLen) {
+                return "yvpl_array_take(&(" + opnd + "))";
+            }
+            if (param.type->isOptional() && param.type->optIsHeap && param.type->optInner && param.type->optInner->isObject()) {
+                return "yvpl_box_take_" + std::to_string(param.type->optInner->obj->id) + "(&(" + opnd + "))";
+            }
+            if (param.type->isDynObject()) {
+                return "yvpl_dyn_take(&(" + opnd + "))";
+            }
+        }
+    }
+
     if (param.type && param.type->isOptional()) {
         if (argT && argT->isNone()) return emitDefaultConst(param.type, {});
         if (param.type->optIsHeap && param.type->optInner && param.type->optInner->isObject()) {
@@ -1082,13 +1127,53 @@ std::string CCodeGen::emitExpr(const ExprPtr& expr, const FuncProtoPtr& curFunc)
             auto te = std::static_pointer_cast<TakeExpr>(expr);
             auto it = sema_.exprTypes.find(te->operand.get());
             TypePtr ot = (it != sema_.exprTypes.end()) ? it->second : nullptr;
-            if (ot && ot->isArray() && ot->arr && !ot->arr->hasStaticLen) {
-                return "yvpl_array_take(&(" + emitExpr(te->operand, curFunc) + "))";
+            bool isLValue = (te->operand->kind == Expr::Kind::Ident ||
+                             te->operand->kind == Expr::Kind::Member ||
+                             te->operand->kind == Expr::Kind::Index);
+            if (!isLValue || !ot) {
+                return emitExpr(te->operand, curFunc);
             }
-            if (ot && ot->isDynObject()) {
-                return "yvpl_dyn_take(&(" + emitExpr(te->operand, curFunc) + "))";
+            std::string opnd = emitExpr(te->operand, curFunc);
+            if (ot->isScalar()) {
+                switch (ot->scalar) {
+                    case ScalarKind::Int:    return "yvpl_take_i32(&(" + opnd + "))";
+                    case ScalarKind::Long:   return "yvpl_take_i64(&(" + opnd + "))";
+                    case ScalarKind::Double: return "yvpl_take_f64(&(" + opnd + "))";
+                    case ScalarKind::Bool:   return "yvpl_take_bool(&(" + opnd + "))";
+                    case ScalarKind::Char:   return "yvpl_take_char(&(" + opnd + "))";
+                    case ScalarKind::String: return "yvpl_take_cstr(&(" + opnd + "))";
+                    default: return opnd;
+                }
             }
-            return emitExpr(te->operand, curFunc);
+            if (ot->isOptional()) {
+                if (ot->optIsHeap && ot->optInner && ot->optInner->isObject()) {
+                    return "yvpl_box_take_" + std::to_string(ot->optInner->obj->id) + "(&(" + opnd + "))";
+                }
+                if (ot->optInner && ot->optInner->isScalar()) {
+                    switch (ot->optInner->scalar) {
+                        case ScalarKind::Int:    return "yvpl_take_opt_i32(&(" + opnd + "))";
+                        case ScalarKind::Long:   return "yvpl_take_opt_i64(&(" + opnd + "))";
+                        case ScalarKind::Double: return "yvpl_take_opt_f64(&(" + opnd + "))";
+                        case ScalarKind::Bool:   return "yvpl_take_opt_bool(&(" + opnd + "))";
+                        case ScalarKind::Char:   return "yvpl_take_opt_char(&(" + opnd + "))";
+                        case ScalarKind::String: return "yvpl_take_opt_cstr(&(" + opnd + "))";
+                        default: return opnd;
+                    }
+                }
+            }
+            if (ot->isObject() && ot->obj) {
+                return "yvpl_take_obj_" + std::to_string(ot->obj->id) + "(&(" + opnd + "))";
+            }
+            if (ot->isArray() && ot->arr) {
+                if (ot->arr->hasStaticLen) {
+                    return "yvpl_take_arr_" + std::to_string(ot->arr->id) + "(&(" + opnd + "))";
+                }
+                return "yvpl_array_take(&(" + opnd + "))";
+            }
+            if (ot->isDynObject()) {
+                return "yvpl_dyn_take(&(" + opnd + "))";
+            }
+            return opnd;
         }
         case Expr::Kind::Assign: {
             auto ae = std::static_pointer_cast<AssignExpr>(expr);

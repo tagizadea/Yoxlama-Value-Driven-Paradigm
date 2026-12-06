@@ -43,6 +43,22 @@ static inline void yvpl_unwrap_check(bool has, int line) {
     }
 }
 
+// ==================== Zero-on-`take` Helpers ====================
+
+static inline int32_t yvpl_take_i32(int32_t* p) { int32_t v = *p; *p = 0; return v; }
+static inline int64_t yvpl_take_i64(int64_t* p) { int64_t v = *p; *p = 0; return v; }
+static inline double yvpl_take_f64(double* p) { double v = *p; *p = 0.0; return v; }
+static inline bool yvpl_take_bool(bool* p) { bool v = *p; *p = false; return v; }
+static inline char yvpl_take_char(char* p) { char v = *p; *p = '\0'; return v; }
+static inline const char* yvpl_take_cstr(const char** p) { const char* v = *p; *p = ""; return v; }
+
+static inline YvplOpt_i32  yvpl_take_opt_i32(YvplOpt_i32* p)   { YvplOpt_i32 v = *p;  p->has = false; p->val = 0; return v; }
+static inline YvplOpt_i64  yvpl_take_opt_i64(YvplOpt_i64* p)   { YvplOpt_i64 v = *p;  p->has = false; p->val = 0; return v; }
+static inline YvplOpt_f64  yvpl_take_opt_f64(YvplOpt_f64* p)   { YvplOpt_f64 v = *p;  p->has = false; p->val = 0.0; return v; }
+static inline YvplOpt_bool yvpl_take_opt_bool(YvplOpt_bool* p) { YvplOpt_bool v = *p; p->has = false; p->val = false; return v; }
+static inline YvplOpt_char yvpl_take_opt_char(YvplOpt_char* p) { YvplOpt_char v = *p; p->has = false; p->val = '\0'; return v; }
+static inline YvplOpt_cstr yvpl_take_opt_cstr(YvplOpt_cstr* p) { YvplOpt_cstr v = *p; p->has = false; p->val = ""; return v; }
+
 // ==================== Tier 3: Owned Heap Array ====================
 
 typedef struct YvplArray {

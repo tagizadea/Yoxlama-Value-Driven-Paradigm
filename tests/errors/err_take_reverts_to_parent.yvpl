@@ -1,0 +1,11 @@
+#include <io.yvpl>
+
+func main = () {
+    object a = {
+        int x: 5,
+        int y: 6
+    };
+    a b = take a;
+    // Must fail: `a` reverted to its blank parent `object`, so `a.x` no longer exists!
+    print(object { a.x, ' ', b.x });
+};

@@ -9,7 +9,22 @@ const func doNothing = () {
 // Recursive Singly Linked List node using `Node?` (no raw pointers, pure value semantics + RAII!)
 object Node = {
     int val : 0,
-    Node? next
+    Node? next,
+
+    // Issue 1 test: `return self;` deep-copies owned subtree (no double-free!)
+    const func cloneMe = (in self) {
+        return self;
+    },
+
+    // Issue 2 test: `(take self)` moves & zeroes caller's object in O(1) (no double-free!)
+    const func consumeVal = (take self) {
+        return self.val;
+    },
+
+    // Issue 3 test: explicitly typing `self` (`inout Node self`) still desugars dot-calls!
+    const func setVal = (inout Node self, int v) {
+        self.val = v;
+    }
 };
 
 // Recursive Binary Tree node using `TreeNode?`
@@ -23,6 +38,38 @@ const func sumTree = (in TreeNode? n) {
     if (n == none) { return 0; }
     return n.val + sumTree(n.left) + sumTree(n.right);
 };
+
+// Generic recursive linked list node using `self?` inside an anonymous `object { ... }`!
+const func ListNode = (in T) {
+    return object {
+        T val : 0,
+        self? next,
+
+        // Issue 4 test: `self` as both prototype and value inside a method!
+        const func prepend = (inout self, T v) {
+            self old = take self;
+            self.val = v;
+            self.next = take old;
+        },
+
+        // Issue 4 test: `self` as prototype in a static method without `self` parameter!
+        const func make = (T v) {
+            return self { val: v };
+        }
+    };
+};
+
+// Issue 5 test: `self?` rebinds to `TaggedNode?` when cloned from `BaseNode`!
+object BaseNode = {
+    int val : 0,
+    self? next
+};
+
+BaseNode TaggedNode = {
+    int tag : 1
+};
+
+fixed const object IntListNode = ListNode(int);
 
 func main = () {
     // 1. `none` is its own 3rd category: neither scalar nor structural
@@ -62,6 +109,18 @@ func main = () {
     assert(head.val == 20);
     assert(head.next.val == 30);
 
+    // Issue 1, 2, 3 verification on `Node`
+    Node cloned = head.cloneMe();
+    cloned.next.val = 777;
+    assert(head.next.val == 30 && cloned.next.val == 777);
+
+    cloned.setVal(55);
+    assert(cloned.val == 55);
+
+    int consumed = cloned.consumeVal();
+    assert(consumed == 55);
+    assert(cloned.val == 0 && cloned.next == none);
+
     // 4. Recursive `TreeNode?` binary tree
     TreeNode root = {
         val: 10,
@@ -69,6 +128,17 @@ func main = () {
         right: TreeNode { val: 15, left: TreeNode { val: 12 } }
     };
     assert(sumTree(root) == 42);
+
+    // 5. Generic recursive `ListNode(int)` using `self? next`, `prepend` (`self old = take self`), and `make`
+    IntListNode g = { val: 200 };
+    g.prepend(100);
+    assert(g.val == 100 && g.next != none && g.next.val == 200);
+
+    // 6. Issue 5: `BaseNode` -> `TaggedNode` rebinds `self? next` to `TaggedNode?`
+    TaggedNode t1 = { val: 1, tag: 10 };
+    TaggedNode t2 = { val: 2, tag: 20, next: take t1 };
+    assert(t2.val == 2 && t2.tag == 20);
+    assert(t2.next != none && t2.next.val == 1 && t2.next.tag == 10);
 
     print("Test 14 (none & Type? Recursive Values) PASSED");
     return 0;

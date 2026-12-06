@@ -1,0 +1,8 @@
+#include <io.yvpl>
+
+// Must fail: `self` parameter outside any object method!
+func bad = (inout self) {
+    print(self);
+};
+
+func main = () { return 0; };

@@ -54,6 +54,16 @@ func main = () {
     Pos projected = p3 as Pos;
     assert(sumXY(projected) == 14);
 
+    // Zero-on-`take` semantics (scalar & object reset to zero/empty after move)
+    int num = 5;
+    int movedNum = take num;
+    assert(movedNum == 5 && num == 0);
+
+    Pos srcPos = { x: 5, y: 6 };
+    Pos dstPos = take srcPos;
+    assert(dstPos.x == 5 && dstPos.y == 6);
+    assert(srcPos.x == 0 && srcPos.y == 0);
+
     print(object { "Test 05 PASSED" });
     return 0;
 };

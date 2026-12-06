@@ -76,6 +76,9 @@ run_err_test("err_plus_reassign", "tests/errors/err_plus_reassign.yvpl")
 run_err_test("err_scalar_constraint", "tests/errors/err_scalar_constraint.yvpl")
 run_err_test("err_structural_constraint", "tests/errors/err_structural_constraint.yvpl")
 run_err_test("err_none_not_scalar", "tests/errors/err_none_not_scalar.yvpl")
+run_err_test("err_take_reverts_to_parent", "tests/errors/err_take_reverts_to_parent.yvpl")
+run_err_test("err_self_outside_object", "tests/errors/err_self_outside_object.yvpl")
+run_err_test("err_recursive_infinite_size", "tests/errors/err_recursive_infinite_size.yvpl")
 
 remove("build/tests/.rc")
 

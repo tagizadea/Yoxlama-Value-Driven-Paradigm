@@ -212,10 +212,14 @@ ObjectProtoPtr Sema::composeObjects(const std::vector<ObjectProtoPtr>& bases, co
     for (const auto& b : bases) {
         res->ancestors.push_back(b);
         for (const auto& f : b->fields) {
-            if (auto* existing = res->findFieldMut(f.name)) {
-                *existing = f; // right overrides left
+            FieldInfo copy = f;
+            if (copy.isSelfTyped) {
+                copy.type = Type::makeOptional(Type::makeObject(res));
+            }
+            if (auto* existing = res->findFieldMut(copy.name)) {
+                *existing = std::move(copy); // right overrides left
             } else {
-                res->fields.push_back(f);
+                res->fields.push_back(std::move(copy));
             }
         }
     }
@@ -228,6 +232,11 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
     res->name = name;
     if (base) {
         res->fields = base->fields;
+        for (auto& f : res->fields) {
+            if (f.isSelfTyped) {
+                f.type = Type::makeOptional(Type::makeObject(res));
+            }
+        }
         res->ancestors.push_back(base);
     }
 
@@ -261,6 +270,7 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
 
         // New or re-typed field: resolve protoNames
         TypePtr fieldType;
+        bool isSelfTypedField = false;
         if (item.protoNames.size() > 1) {
             std::vector<ObjectProtoPtr> subBases;
             for (const auto& pn : item.protoNames) {
@@ -275,9 +285,15 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
             fieldType = Type::makeObject(composed);
         } else {
             const std::string& pn = item.protoNames[0];
-            if (item.isOptional && pn == name) {
-                // Self-referential optional field: `Node? next` inside `object Node`!
+            if (!item.isOptional && (pn == name || pn == "self")) {
+                // Issue 7 fix: clear error for infinite-size non-optional recursive field
+                diag_.error(item.loc, "recursive field '" + item.name + "' has infinite size; use 'self? " + item.name + "' instead");
+                continue;
+            }
+            if (item.isOptional && (pn == name || pn == "self")) {
+                // Self-referential optional field: `Node? next` or `self? next`
                 fieldType = Type::makeOptional(Type::makeObject(res));
+                isSelfTypedField = (pn == "self");
             } else {
                 auto* sym = lookupVar(pn);
                 if (!sym || !sym->type) {
@@ -321,6 +337,7 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
         fi.type = fieldType;
         fi.isConst = item.isConst;
         fi.isStaticMethod = (item.isConst && fieldType && fieldType->isFunc());
+        fi.isSelfTyped = isSelfTypedField;
         fi.defaultExpr = item.value;
         if (fieldType && fieldType->isFunc()) {
             fi.defaultVal.data = fieldType;
@@ -439,11 +456,24 @@ FuncProtoPtr Sema::buildFuncProto(const FuncProtoPtr& base, const std::shared_pt
                 rp.isSelf = true;
                 rp.type = Type::makeObject(fn->ownerObj);
                 rp.isStructuralPlus = true; // prefix inheritance for inherited methods!
+            } else if (pd.name == "self" && !pd.typeName.empty() && fn->ownerObj && fn->params.empty()) {
+                rp.isSelf = true;
+                if (pd.typeName == fn->ownerObj->name || pd.typeName == "self") {
+                    rp.type = Type::makeObject(fn->ownerObj);
+                    rp.isStructuralPlus = true;
+                } else {
+                    auto* tsym = lookupVar(pd.typeName);
+                    rp.type = (tsym && tsym->type) ? tsym->type : Type::makeObject(fn->ownerObj);
+                }
+            } else if (pd.name == "self" && pd.typeName.empty() && !fn->ownerObj) {
+                // Issue 6 fix: reject `self` outside an object method
+                diag_.error(pd.loc, "'self' parameter can only be used inside an object method");
+                rp.type = Type::makeScalar(ScalarKind::Int);
             } else if (pd.typeName.empty()) {
                 // Generic/meta parameter like `in T`
                 fn->isGenericMeta = true;
                 rp.type = Type::makeRoot(Type::Kind::Meta);
-            } else if (fn->ownerObj && pd.typeName == fn->ownerObj->name) {
+            } else if (fn->ownerObj && (pd.typeName == fn->ownerObj->name || pd.typeName == "self")) {
                 rp.type = pd.isOptional ? Type::makeOptional(Type::makeObject(fn->ownerObj)) : Type::makeObject(fn->ownerObj);
             } else {
                 auto* tsym = lookupVar(pd.typeName);
@@ -610,6 +640,7 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
                 auto obj = applyObjectPatch(nullptr, std::static_pointer_cast<PatchExpr>(decl->init), decl->name, decl->isConst);
                 obj = registerObject(obj);
                 sym.type = Type::makeObject(obj);
+                sym.declaredParentType = protoType; // parent is blank `object`!
                 sym.constVal.data = sym.type;
                 sym.isPrototypeOnly = isTopLevel;
                 info_.declSymbols[decl.get()] = sym;
@@ -754,6 +785,7 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
                 auto derived = applyObjectPatch(baseObj, patch, decl->name, decl->isConst);
                 derived = registerObject(derived);
                 sym.type = Type::makeObject(derived);
+                sym.declaredParentType = protoType; // parent is `baseObj`!
                 sym.constVal.data = sym.type;
                 sym.isPrototypeOnly = isTopLevel;
                 info_.declSymbols[decl.get()] = sym;
@@ -934,7 +966,9 @@ void Sema::analyzeFuncBody(const FuncProtoPtr& fn) {
     }
 
     // Declare parameters in function scope
+    bool hasSelfParam = false;
     for (auto& p : fn->params) {
+        if (p.name == "self") hasSelfParam = true;
         VarSymbol ps;
         ps.name = p.name;
         ps.cName = p.name;
@@ -944,6 +978,18 @@ void Sema::analyzeFuncBody(const FuncProtoPtr& fn) {
         ps.isConst = (p.mode == PassMode::In);
         ps.isStructuralPlus = p.isStructuralPlus;
         declareVar(std::move(ps));
+    }
+
+    // Issue 4 fix: even in static object methods without a `self` param, bind `self` as the enclosing prototype
+    if (fn->ownerObj && !hasSelfParam) {
+        VarSymbol sp;
+        sp.name = "self";
+        sp.cName = "self";
+        sp.type = Type::makeObject(fn->ownerObj);
+        sp.isConst = true;
+        sp.isPrototypeOnly = true;
+        sp.constVal.data = sp.type;
+        declareVar(std::move(sp));
     }
 
     for (const auto& st : fn->flattenedStmts) {
@@ -1570,6 +1616,16 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
         case Expr::Kind::Take: {
             auto te = std::static_pointer_cast<TakeExpr>(expr);
             result = analyzeExpr(te->operand, curFunc);
+            // Moving a whole variable reverts its static type to its declared parent prototype
+            // (e.g. `object a = { int x: 5 }; a b = take a;` -> `a` reverts to blank `object` with no `x`!)
+            if (te->operand && te->operand->kind == Expr::Kind::Ident) {
+                std::string vname = std::static_pointer_cast<IdentExpr>(te->operand)->name;
+                if (auto* sym = lookupVar(vname)) {
+                    if (sym->declaredParentType && !sym->isPrototypeOnly) {
+                        sym->type = sym->declaredParentType;
+                    }
+                }
+            }
             break;
         }
         case Expr::Kind::Assign: {
@@ -1738,6 +1794,9 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                     }
                 }
                 // Dynamically added field defaults to int32_t in runtime lookup
+                result = Type::makeScalar(ScalarKind::Int);
+            } else if (objT && objT->kind == Type::Kind::RootObject) {
+                diag_.error(me->loc, "blank 'object' has no field '" + me->member + "' (value was moved to its blank parent prototype by 'take')");
                 result = Type::makeScalar(ScalarKind::Int);
             } else {
                 diag_.error(me->loc, "member access '." + me->member + "' on non-object type '" + (objT ? objT->displayName() : "?") + "'");

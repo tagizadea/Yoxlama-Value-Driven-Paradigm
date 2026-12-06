@@ -1,0 +1,7 @@
+// Must fail: non-optional recursive field has infinite size!
+object Node = {
+    int val : 0,
+    self next
+};
+
+func main = () { return 0; };

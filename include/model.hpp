@@ -88,6 +88,7 @@ struct FieldInfo {
     TypePtr type;
     bool isConst = false;
     bool isStaticMethod = false; // const func -> 0 bytes in struct
+    bool isSelfTyped = false;    // `self?` field -> rebinds to derived prototype when cloned
     ConstVal defaultVal;
     ExprPtr defaultExpr;
 };
@@ -329,6 +330,7 @@ struct VarSymbol {
     std::string name;
     std::string cName;
     TypePtr type;
+    TypePtr declaredParentType; // declared prototype on LHS (reverted to after `take`)
     bool isConst = false;
     bool isFixed = false;
     bool isParam = false;
