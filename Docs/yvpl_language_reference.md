@@ -65,9 +65,10 @@ Or with left-to-right prototype composition:
 [const | fixed]* (ProtoA, ProtoB, ...) name [= initializer];
 ```
 
-- **Plain clone (`Prototype name;`):** Clones `Prototype` with its exact layout, slots, and default values.
+- **Plain clone (`Prototype name;`):** Clones `Prototype` with its exact layout, slots, and values.
   - Works for aliasing root primitives: `const func fn;`, `const object obj;`
-  - Works for instantiating defaults: `Pos p;`, `IntVec nums;`, `MaxHP hp;`
+  - For `const`, `fixed`, or top-level prototypes, initializes from compile-time defaults: `Pos p;`, `IntVec nums;`, `MaxHP hp;`
+  - For mutable local objects, clones the source object's **current runtime value** (`object a = { int x: 5 }; a.x = 99; a b;` gives `b.x == 99`)
 - **`const`:** Prevents mutation after initialization (works for both compile-time and runtime values). Disallows reassignment, `++`/`--`, and passing to `inout`.
 - **`fixed`:** Compiler contract guaranteeing **Tier 1 (compile-time)** resolution. Compilation fails if a runtime dependency, impure call (`readInput`, `print`), or dynamic structural mutation would force a Tier 2/3 fallback.
 
@@ -172,9 +173,10 @@ object Pos = {
   ```c
   Pos3D point = { x: 3, y: 4, z: 9 };
   ```
-- **Inline object patch expression:**
+- **Inline / anonymous object expression:**
   ```c
   return object { int a : 1, int b : 2 };
+  print(object { "val=", x = 5 }); // `:` names a field; `=` is a positional assignment expression
   ```
 
 ### 5.3 Field Removal (`-field`)
@@ -288,31 +290,48 @@ func Attack = (int dmg : 10) {
 };
 ```
 
-A slot may hold a single statement (`setup: int total = dmg;`) or a braced block (`scale: { ... }`).
+A slot label owns **every statement until the next slot label or `}`** — no braces are needed for multi-statement slots:
+
+```c
+func Attack = (int dmg : 10) {
+    setup:
+        int base_dmg = dmg;
+        int total = base_dmg * 1;
+    scale:
+        total = total * 1;
+    finish:
+        return total;
+};
+```
+
+Braces `{ ... }` inside a slot or hook **always** create a normal lexical block scope (`BlockStmt`): variables declared inside `{ ... }` do not leak to subsequent slots and are cleaned up deterministically at `}`.
 
 ### 7.2 Slot Overrides & `base;`
 Cloning a function lets you add/override defaulted parameters and replace specific slots. Inside an overridden slot, `base;` splices in the parent prototype's original slot statements:
 
 ```c
 Attack CritAttack = (int mult : 2) {
-    scale: total = total * mult;
+    scale:
+        total = total * mult;
 };
 
 Attack ArmoredAttack = (int armor : 3) {
-    scale: {
+    scale:
         base;
         total = total - armor;
-    }
 };
 ```
 
 ### 7.3 Aspect Hooks (`before` / `after`)
-Inject statements before or after an existing slot without replacing it (all function bodies and slot patches use `(...) { ... }`):
+Inject statements before or after an existing slot without replacing it (all function bodies and slot patches use `(...) { ... }`). Wrap a hook body in `{ ... }` whenever you want temporary hook-local variables isolated from the surrounding function:
 
 ```c
 Attack DebugAttack = () {
     after  setup:  assert(total >= 0);
-    before finish: print(object { total });
+    before finish: {
+        int snapshot = total; // scoped to this hook; cannot collide with other slots
+        print(object { snapshot });
+    }
 };
 ```
 
@@ -398,15 +417,22 @@ Implicit object slicing (passing `Pos3D` where exact `Pos` is expected) is a **c
 
 ## 10. Dynamic Objects (Tier 3 Runtime)
 
-When a local object variable is structurally extended or narrowed inside a runtime branch, the compiler promotes it to a `YvplDynObj` backed by the **Interned Shape Transition Graph** (64-byte Small-Buffer Optimization + tombstones for `-field`):
+When a local object variable is structurally extended/narrowed or conditionally moved (`take`) inside a runtime branch (`if`/`while`/`for`), the compiler automatically promotes it to a `YvplDynObj` backed by the **Interned Shape Transition Graph** (64-byte Small-Buffer Optimization + tombstones for `-field`):
 
 ```c
 Pos p;
 if (readInput() == 1) {
-    p = Pos { int z : 42 };  // dynamically appends 'z'
-    p = Pos { -y };          // dynamically tombstones 'y'
+    p = p { int z : 42 };    // dynamically appends 'z'
+    p = p { -y };            // dynamically tombstones 'y'
+}
+
+object a = { int x : 5 };
+if (readInput() == 1) {
+    a b = take a;            // O(1) move clears `a`'s shape at runtime if branch executes
 }
 ```
+
+Outside conditional branches, `take` stays **Tier 1 static** with zero runtime overhead: it zeroes the moved-from variable in $O(1)$ and reverts its static type to its declared parent prototype at compile time.
 
 ---
 
@@ -446,21 +472,21 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 
 ---
 
-## 12. Inline `c { ... }` & `asm` Interop
+## 12. Inline `<c> { ... }` & `<asm>` Interop
 
-YVPL provides first-class inline C and assembly statements so low-level I/O, math, OS calls, and hardware instructions live in library code rather than compiler built-ins:
+YVPL provides first-class inline C and assembly statements using `<c>` and `<asm>` tags so low-level I/O, math, OS calls, and hardware instructions live in library code without reserving `c` or `asm` as identifiers:
 
 ```c
 // Inline C block (accesses YVPL variables directly)
 double res = 0.0;
-c { res = sqrt(x); }
+<c> { res = sqrt(x); }
 
 // Inline assembly (C++-style string or GCC extended asm block)
-asm("nop");
-asm { "nop" }
+<asm>("nop");
+<asm> { "nop" }
 ```
 
-Inline `c { ... }` and `asm` blocks are treated as impure by the compile-time evaluator, so `fixed` contracts still reject any binding that calls them.
+Inline `<c> { ... }` and `<asm>` blocks are treated as impure by the compile-time evaluator, so `fixed` contracts still reject any binding that calls them.
 
 ---
 

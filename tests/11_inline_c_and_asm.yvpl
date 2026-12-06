@@ -1,4 +1,4 @@
-// Test 11: Inline `c { ... }` and `asm { ... }` / `asm("...")`
+// Test 11: Inline `<c> { ... }` and `<asm> { ... }` / `<asm>("...")`
 #include <io.yvpl>
 
 func main = () {
@@ -6,14 +6,14 @@ func main = () {
     int a = 10;
     int b = 32;
     int sum = 0;
-    c {
+    <c> {
         sum = a + b;
     }
     assert(sum == 42);
 
-    // 2. Inline ASM (C++-style `asm("nop");` and block `asm { "nop" }`)
-    asm("nop");
-    asm { "nop" }
+    // 2. Inline ASM (C++-style `<asm>("nop");` and block `<asm> { "nop" }`)
+    <asm>("nop");
+    <asm> { "nop" }
 
     // 3. Using stdlib/io.yvpl overloaded `write` directly
     write("Inline C & ASM sum = ");

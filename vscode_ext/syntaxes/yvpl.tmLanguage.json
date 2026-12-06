@@ -89,7 +89,7 @@
       "patterns": [
         {
           "name": "keyword.control.yvpl",
-          "match": "\\b(if|else|while|for|return|break|continue|base|before|after|asm)\\b|\\bc(?=\\s*\\{)"
+          "match": "\\b(if|else|while|for|return|break|continue|base|before|after)\\b|<(?:c|asm)>"
         },
         {
           "name": "keyword.operator.word.yvpl",

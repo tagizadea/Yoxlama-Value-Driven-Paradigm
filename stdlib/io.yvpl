@@ -2,16 +2,16 @@
 // Pure Value-Driven: one `write(scalar v)` using compile-time `typeof(v)` and one `read(in T)`.
 
 const func write = (scalar v) {
-    if (typeof(v) == int)    { c { printf("%d", v); } }
-    if (typeof(v) == long)   { c { printf("%lld", (long long)v); } }
-    if (typeof(v) == double) { c { printf("%g", v); } }
-    if (typeof(v) == bool)   { c { printf("%s", v ? "true" : "false"); } }
-    if (typeof(v) == char)   { c { printf("%c", v); } }
-    if (typeof(v) == cstr)   { c { printf("%s", v ? v : ""); } }
+    if (typeof(v) == int)    { <c> { printf("%d", v); } }
+    if (typeof(v) == long)   { <c> { printf("%lld", (long long)v); } }
+    if (typeof(v) == double) { <c> { printf("%g", v); } }
+    if (typeof(v) == bool)   { <c> { printf("%s", v ? "true" : "false"); } }
+    if (typeof(v) == char)   { <c> { printf("%c", v); } }
+    if (typeof(v) == cstr)   { <c> { printf("%s", v ? v : ""); } }
 };
 
 const func println = () {
-    c { printf("\n"); fflush(stdout); }
+    <c> { printf("\n"); fflush(stdout); }
 };
 
 // Print either a single scalar OR multiple values via temporary anonymous object:
@@ -52,22 +52,22 @@ const func printObj = (object o) {
 const func read = (in T) {
     if (T == int) {
         int v = 0;
-        c { if (scanf("%d", &v) != 1) v = 0; }
+        <c> { if (scanf("%d", &v) != 1) v = 0; }
         return v;
     }
     if (T == long) {
         long v = 0L;
-        c { long long _tmp = 0; if (scanf("%lld", &_tmp) == 1) v = (int64_t)_tmp; }
+        <c> { long long _tmp = 0; if (scanf("%lld", &_tmp) == 1) v = (int64_t)_tmp; }
         return v;
     }
     if (T == double) {
         double v = 0.0;
-        c { if (scanf("%lf", &v) != 1) v = 0.0; }
+        <c> { if (scanf("%lf", &v) != 1) v = 0.0; }
         return v;
     }
     if (T == char) {
         char v = '\0';
-        c { int _r = getchar(); v = (_r == EOF) ? '\0' : (char)_r; }
+        <c> { int _r = getchar(); v = (_r == EOF) ? '\0' : (char)_r; }
         return v;
     }
 };
@@ -78,7 +78,7 @@ const func readInput = () {
 };
 
 const func assert = (bool cond) {
-    c {
+    <c> {
         if (!cond) {
             fprintf(stderr, "YVPL assertion failed\n");
             exit(1);

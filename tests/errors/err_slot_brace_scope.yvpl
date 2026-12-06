@@ -1,0 +1,12 @@
+// Negative test: `{ ... }` inside a slot creates a real lexical scope, so `secret` must not leak to `finish:`
+func BadScope = (int x) {
+    setup: {
+        int secret = x + 1;
+    }
+    finish:
+        return secret;
+};
+
+func main = () {
+    return BadScope(5);
+};

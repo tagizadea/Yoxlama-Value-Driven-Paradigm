@@ -356,6 +356,7 @@ struct SemaInfo {
 
     // Operator overloading desugaring annotations
     std::unordered_map<const DeclStmt*, FuncProtoPtr> declAssignOp;
+    std::unordered_map<const DeclStmt*, std::string> runtimeCloneSource; // mutable local object clone (`a.x = 99; a b;`)
     std::unordered_map<const AssignExpr*, FuncProtoPtr> assignOp;
     std::unordered_map<const BinaryExpr*, FuncProtoPtr> binaryOp;
     std::unordered_map<const IndexExpr*, FuncProtoPtr> indexOp;

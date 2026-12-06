@@ -3,13 +3,13 @@
 
 const func cstrLen = (cstr s) {
     int n = 0;
-    c { n = s ? (int32_t)strlen(s) : 0; }
+    <c> { n = s ? (int32_t)strlen(s) : 0; }
     return n;
 };
 
 const func cstrAt = (cstr s, int i) {
     char ch = '\0';
-    c { ch = (s && i >= 0) ? s[i] : '\0'; }
+    <c> { ch = (s && i >= 0) ? s[i] : '\0'; }
     return ch;
 };
 
@@ -136,7 +136,7 @@ const object String = {
     },
 
     const func writeSelf = (in self) {
-        c {
+        <c> {
             if (self->data.ptr && self->len > 0) fwrite(self->data.ptr, 1, (size_t)self->len, stdout);
         }
     },

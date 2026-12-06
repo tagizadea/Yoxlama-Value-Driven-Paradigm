@@ -65,6 +65,9 @@ run_pos_test("11_inline_c_and_asm", "tests/11_inline_c_and_asm.yvpl", false, "",
 run_pos_test("12_generic_io_and_overloads", "tests/12_generic_io_and_overloads.yvpl", true, "'42 3.5'", 0)
 run_pos_test("13_rbtree_map_set", "tests/13_rbtree_map_set.yvpl", false, "", 0)
 run_pos_test("14_none_and_optional_recursive", "tests/14_none_and_optional_recursive.yvpl", false, "", 0)
+run_pos_test("15_ambiguity_fixes_in0", "tests/15_ambiguity_fixes.yvpl", true, "0", 0)
+run_pos_test("15_ambiguity_fixes_in1", "tests/15_ambiguity_fixes.yvpl", true, "1", 0)
+run_pos_test("15_ambiguity_fixes_in2_panic", "tests/15_ambiguity_fixes.yvpl", true, "2", 1)
 
 print("=== Running Negative Compile-Error Tests ===", endl)
 run_err_test("err_atomic_scalar", "tests/errors/err_atomic_scalar.yvpl")
@@ -79,6 +82,7 @@ run_err_test("err_none_not_scalar", "tests/errors/err_none_not_scalar.yvpl")
 run_err_test("err_take_reverts_to_parent", "tests/errors/err_take_reverts_to_parent.yvpl")
 run_err_test("err_self_outside_object", "tests/errors/err_self_outside_object.yvpl")
 run_err_test("err_recursive_infinite_size", "tests/errors/err_recursive_infinite_size.yvpl")
+run_err_test("err_slot_brace_scope", "tests/errors/err_slot_brace_scope.yvpl")
 
 remove("build/tests/.rc")
 

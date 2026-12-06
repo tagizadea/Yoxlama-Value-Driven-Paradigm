@@ -259,6 +259,8 @@ To give functions the same prototype-cloning capabilities as objects, a function
 
 ### 5.1 Base Function Declaration
 
+A labeled slot owns every statement until the next slot label or `}` (so multi-statement slots need no braces), while `{ ... }` anywhere inside a slot or hook creates a normal lexical scope:
+
 ```c
 func Attack = (int dmg : 10) {
     setup:  int total = dmg;
@@ -282,9 +284,12 @@ Attack CritAttack = (int mult : 2) {
 Inject logic relative to existing slots for logging, validation, or instrumentation without altering the target slot itself:
 
 ```c
-Attack DebugAttack = {
+Attack DebugAttack = () {
     after  setup:  assert(total >= 0);
-    before finish: print(total);
+    before finish: {
+        int snapshot = total; // scoped to this hook
+        print(snapshot);
+    }
 };
 ```
 
@@ -294,10 +299,9 @@ Use the `base` keyword inside an overridden slot to execute the cloned prototype
 
 ```c
 Attack ArmoredAttack = (int armor : 3) {
-    scale: {
+    scale:
         base;
         total = total - armor;
-    }
 };
 ```
 

@@ -754,17 +754,56 @@ void CCodeGen::emitDeclStmt(const std::shared_ptr<DeclStmt>& decl, const FuncPro
     } else if (sym.type->isDynObject()) {
         lv.needsCleanup = true;
         emitIndent();
-        out_ << "YvplDynObj " << sym.cName << "; yvpl_dyn_init(&" << sym.cName << ");\n";
-        if (sym.type->dynBaseObj) {
-            for (const auto& f : sym.type->dynBaseObj->fields) {
-                if (f.isStaticMethod) continue;
-                emitIndent();
-                if (f.type && f.type->isScalar() && f.type->scalar == ScalarKind::Double) {
-                    out_ << "yvpl_dyn_set_f64(&" << sym.cName << ", \"" << f.name << "\", "
-                         << emitDefaultConst(f.type, f.defaultVal) << ");\n";
-                } else {
-                    out_ << "yvpl_dyn_set_i32(&" << sym.cName << ", \"" << f.name << "\", "
-                         << emitDefaultConst(f.type, f.defaultVal) << ");\n";
+        if (decl->init && decl->init->kind != Expr::Kind::Patch) {
+            out_ << "YvplDynObj " << sym.cName << " = " << emitExpr(decl->init, curFunc) << ";\n";
+        } else if (sema_.runtimeCloneSource.count(decl.get())) {
+            out_ << "YvplDynObj " << sym.cName << " = yvpl_dyn_copy(&" << sema_.runtimeCloneSource.at(decl.get()) << ");\n";
+            if (decl->init && decl->init->kind == Expr::Kind::Patch) {
+                auto pe = std::static_pointer_cast<PatchExpr>(decl->init);
+                for (const auto& item : pe->items) {
+                    if (item.kind == PatchItem::Kind::Remove) {
+                        emitIndent();
+                        out_ << "yvpl_dyn_remove(&" << sym.cName << ", \"" << item.name << "\");\n";
+                    } else if (item.kind == PatchItem::Kind::Field && item.value) {
+                        auto vt = sema_.exprTypes.find(item.value.get());
+                        bool isDbl = (vt != sema_.exprTypes.end() && vt->second && vt->second->isScalar() && vt->second->scalar == ScalarKind::Double);
+                        emitIndent();
+                        if (isDbl) {
+                            out_ << "yvpl_dyn_set_f64(&" << sym.cName << ", \"" << item.name << "\", " << emitExpr(item.value, curFunc) << ");\n";
+                        } else {
+                            out_ << "yvpl_dyn_set_i32(&" << sym.cName << ", \"" << item.name << "\", " << emitExpr(item.value, curFunc) << ");\n";
+                        }
+                    }
+                }
+            }
+        } else {
+            out_ << "YvplDynObj " << sym.cName << "; yvpl_dyn_init(&" << sym.cName << ");\n";
+            if (sym.type->dynBaseObj) {
+                for (const auto& f : sym.type->dynBaseObj->fields) {
+                    if (f.isStaticMethod) continue;
+                    emitIndent();
+                    if (f.type && f.type->isScalar() && f.type->scalar == ScalarKind::Double) {
+                        out_ << "yvpl_dyn_set_f64(&" << sym.cName << ", \"" << f.name << "\", "
+                             << emitDefaultConst(f.type, f.defaultVal) << ");\n";
+                    } else {
+                        out_ << "yvpl_dyn_set_i32(&" << sym.cName << ", \"" << f.name << "\", "
+                             << emitDefaultConst(f.type, f.defaultVal) << ");\n";
+                    }
+                }
+            }
+            if (decl->init && decl->init->kind == Expr::Kind::Patch) {
+                auto pe = std::static_pointer_cast<PatchExpr>(decl->init);
+                for (const auto& item : pe->items) {
+                    if (item.kind == PatchItem::Kind::Field && item.value) {
+                        auto vt = sema_.exprTypes.find(item.value.get());
+                        bool isDbl = (vt != sema_.exprTypes.end() && vt->second && vt->second->isScalar() && vt->second->scalar == ScalarKind::Double);
+                        emitIndent();
+                        if (isDbl) {
+                            out_ << "yvpl_dyn_set_f64(&" << sym.cName << ", \"" << item.name << "\", " << emitExpr(item.value, curFunc) << ");\n";
+                        } else {
+                            out_ << "yvpl_dyn_set_i32(&" << sym.cName << ", \"" << item.name << "\", " << emitExpr(item.value, curFunc) << ");\n";
+                        }
+                    }
                 }
             }
         }
@@ -786,7 +825,11 @@ void CCodeGen::emitDeclStmt(const std::shared_ptr<DeclStmt>& decl, const FuncPro
             out_ << opFn->cName << "(&" << sym.cName << ", "
                  << emitArgForParam(decl->init, opFn->params[1], curFunc) << ");\n";
         } else if (decl->init && decl->init->kind == Expr::Kind::Patch) {
-            out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+            if (sema_.runtimeCloneSource.count(decl.get())) {
+                out_ << "yvpl_copy_obj_" << sym.type->obj->id << "(&" << sema_.runtimeCloneSource.at(decl.get()) << ");\n";
+            } else {
+                out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+            }
             auto pe = std::static_pointer_cast<PatchExpr>(decl->init);
             for (const auto& item : pe->items) {
                 if (item.kind == PatchItem::Kind::Field && item.value) {
@@ -837,7 +880,11 @@ void CCodeGen::emitDeclStmt(const std::shared_ptr<DeclStmt>& decl, const FuncPro
                 out_ << emitExpr(decl->init, curFunc) << ";\n";
             }
         } else {
-            out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+            if (sema_.runtimeCloneSource.count(decl.get())) {
+                out_ << "yvpl_copy_obj_" << sym.type->obj->id << "(&" << sema_.runtimeCloneSource.at(decl.get()) << ");\n";
+            } else {
+                out_ << "yvpl_init_obj_" << sym.type->obj->id << "();\n";
+            }
         }
     } else if (sym.type->isArray()) {
         auto arr = sym.type->arr;

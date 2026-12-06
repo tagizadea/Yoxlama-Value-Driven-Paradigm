@@ -1,0 +1,99 @@
+// Test 15: Ambiguity Fixes (Issues 1–5)
+#include <io.yvpl>
+
+const func setA = (inout int v) { v = 111; };
+const func setB = (inout int v) { v = 222; };
+
+// Issue 6: Multi-statement slots without braces + real lexical `{ ... }` scope in hooks
+func Pipe = (int x) {
+    setup:
+        int doubled = x * 2;
+        int total = doubled + 1;
+    finish:
+        return total;
+};
+
+Pipe PipeBoosted = () {
+    setup:
+        base;
+        total = total + 10;
+    after setup: {
+        int tmp = total;
+        assert(tmp > 0);
+    }
+    before finish: {
+        int tmp = total * 2; // same name `tmp`, no collision because `{ ... }` is a real scope!
+        assert(tmp == total * 2);
+    }
+};
+
+func main = () {
+    // 1. Ternary `ok ? a : b` vs Optional `Type? name`
+    bool ok = true;
+    int lhs = 10;
+    int rhs = 20;
+    print(object { "Issue 1 ternary in object: ", ok ? lhs : rhs });
+    int picked = 0;
+    ok ? setA(picked) : setB(picked);
+    assert(picked == 111);
+    bool no = false;
+    no ? setA(picked) : setB(picked);
+    assert(picked == 222);
+
+    // Optional fields and locals still parse cleanly
+    object OptBox = { int? v : none };
+    OptBox ob;
+    assert(ob.v == none);
+    int? maybe = none;
+    assert(maybe == none);
+
+    // 2. `<c>` and `<asm>` syntax frees `c` and `asm` as normal identifiers
+    object c = { int x: 1 };
+    c d = c { x: 2 };
+    assert(d.x == 2);
+    int asm = 7;
+    <c> { asm = asm + d.x; }
+    <asm>("nop");
+    <asm> { "nop" }
+    assert(asm == 9);
+
+    // 3. Cloning a mutated non-const local object clones its runtime value
+    object src = { int x: 5, int y: 6 };
+    src.x = 99;
+    src cloned;
+    assert(cloned.x == 99 && cloned.y == 6);
+    src patched = { y: 42 };
+    assert(patched.x == 99 && patched.y == 42);
+
+    // `const` prototype stays compile-time
+    const object ConstProto = { int x: 5, int y: 6 };
+    ConstProto cp;
+    assert(cp.x == 5 && cp.y == 6);
+
+    // 4. Conditional `take` promotes to Tier 3 (`YvplDynObj`)
+    int cond = readInput();
+    object dynA = { int x: 5 };
+    if (cond >= 1) {
+        dynA dynB = take dynA;
+        assert(dynB.x == 5);
+    }
+    if (cond == 0) {
+        assert(dynA.x == 5);
+    } else if (cond == 2) {
+        // Accessing `dynA.x` after conditional `take` must panic at runtime (exit 1)
+        int boom = dynA.x;
+        assert(boom == 0);
+    }
+
+    // 5. Anonymous `object { x = 5 }` treats `=` as assignment expression, not named field
+    int target = 1;
+    print(object { "Issue 5 assign expr: ", target = 5 });
+    assert(target == 5);
+
+    // 6. Multi-statement slots without braces & scoped `{ ... }` hooks
+    assert(Pipe(5) == 11);
+    assert(PipeBoosted(5) == 21);
+
+    print(object { "Test 15 (Ambiguity Fixes, cond=", cond, ") PASSED" });
+    return 0;
+};

@@ -151,33 +151,69 @@ void Sema::analyzeTopLevel(Program& prog) {
     }
 }
 
+static void scanExprForConditionalTake(const ExprPtr& e, std::unordered_map<std::string, bool>& dynObjVars) {
+    if (!e) return;
+    switch (e->kind) {
+        case Expr::Kind::Take: {
+            auto te = std::static_pointer_cast<TakeExpr>(e);
+            if (te->operand && te->operand->kind == Expr::Kind::Ident) {
+                dynObjVars[std::static_pointer_cast<IdentExpr>(te->operand)->name] = true;
+            }
+            break;
+        }
+        case Expr::Kind::Assign: {
+            auto a = std::static_pointer_cast<AssignExpr>(e);
+            scanExprForConditionalTake(a->value, dynObjVars);
+            break;
+        }
+        case Expr::Kind::Call: {
+            auto c = std::static_pointer_cast<CallExpr>(e);
+            for (const auto& a : c->args) scanExprForConditionalTake(a, dynObjVars);
+            break;
+        }
+        case Expr::Kind::Patch: {
+            auto p = std::static_pointer_cast<PatchExpr>(e);
+            for (const auto& it : p->items) scanExprForConditionalTake(it.value, dynObjVars);
+            break;
+        }
+        default: break;
+    }
+}
+
 void Sema::scanForDynamicReassignments(const std::vector<StmtPtr>& stmts,
                                        std::unordered_map<std::string, bool>& dynObjVars,
-                                       std::unordered_map<std::string, std::vector<std::string>>& dynFuncVars) {
+                                       std::unordered_map<std::string, std::vector<std::string>>& dynFuncVars,
+                                       bool inBranch) {
     for (const auto& st : stmts) {
         if (!st) continue;
         switch (st->kind) {
             case Stmt::Kind::Block:
-                scanForDynamicReassignments(std::static_pointer_cast<BlockStmt>(st)->stmts, dynObjVars, dynFuncVars);
+                scanForDynamicReassignments(std::static_pointer_cast<BlockStmt>(st)->stmts, dynObjVars, dynFuncVars, inBranch);
                 break;
             case Stmt::Kind::If: {
                 auto ifs = std::static_pointer_cast<IfStmt>(st);
-                if (ifs->thenBranch) scanForDynamicReassignments({ifs->thenBranch}, dynObjVars, dynFuncVars);
-                if (ifs->elseBranch) scanForDynamicReassignments({ifs->elseBranch}, dynObjVars, dynFuncVars);
+                if (ifs->thenBranch) scanForDynamicReassignments({ifs->thenBranch}, dynObjVars, dynFuncVars, true);
+                if (ifs->elseBranch) scanForDynamicReassignments({ifs->elseBranch}, dynObjVars, dynFuncVars, true);
                 break;
             }
             case Stmt::Kind::While: {
                 auto ws = std::static_pointer_cast<WhileStmt>(st);
-                if (ws->body) scanForDynamicReassignments({ws->body}, dynObjVars, dynFuncVars);
+                if (ws->body) scanForDynamicReassignments({ws->body}, dynObjVars, dynFuncVars, true);
                 break;
             }
             case Stmt::Kind::For: {
                 auto fs = std::static_pointer_cast<ForStmt>(st);
-                if (fs->body) scanForDynamicReassignments({fs->body}, dynObjVars, dynFuncVars);
+                if (fs->body) scanForDynamicReassignments({fs->body}, dynObjVars, dynFuncVars, true);
+                break;
+            }
+            case Stmt::Kind::Decl: {
+                auto ds = std::static_pointer_cast<DeclStmt>(st);
+                if (inBranch && ds->init) scanExprForConditionalTake(ds->init, dynObjVars);
                 break;
             }
             case Stmt::Kind::Expr: {
                 auto es = std::static_pointer_cast<ExprStmt>(st);
+                if (inBranch && es->expr) scanExprForConditionalTake(es->expr, dynObjVars);
                 if (es->expr && es->expr->kind == Expr::Kind::Assign) {
                     auto asgn = std::static_pointer_cast<AssignExpr>(es->expr);
                     if (asgn->target && asgn->target->kind == Expr::Kind::Ident) {
@@ -639,10 +675,20 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
             if (decl->init->kind == Expr::Kind::Patch) {
                 auto obj = applyObjectPatch(nullptr, std::static_pointer_cast<PatchExpr>(decl->init), decl->name, decl->isConst);
                 obj = registerObject(obj);
-                sym.type = Type::makeObject(obj);
-                sym.declaredParentType = protoType; // parent is blank `object`!
-                sym.constVal.data = sym.type;
-                sym.isPrototypeOnly = isTopLevel;
+                if (!isTopLevel && currentDynObjVars_.count(decl->name)) {
+                    // Issue 4 fix: conditional `take` or dynamic patch promotes local object to Tier 3 `YvplDynObj`!
+                    if (decl->isFixed) {
+                        diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': object shape changes dynamically across branches");
+                    }
+                    sym.type = Type::makeDynObject(obj);
+                    sym.tier = Tier::Tier3_Runtime;
+                    sym.isPrototypeOnly = false;
+                } else {
+                    sym.type = Type::makeObject(obj);
+                    sym.declaredParentType = protoType; // parent is blank `object`!
+                    sym.constVal.data = sym.type;
+                    sym.isPrototypeOnly = isTopLevel;
+                }
                 info_.declSymbols[decl.get()] = sym;
                 declareVar(std::move(sym));
                 return;
@@ -801,6 +847,12 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
                     analyzeExpr(item.value, curFunc);
                 }
             }
+            if (!protoSym->isPrototypeOnly && !protoSym->isConst && !protoSym->isFixed) {
+                if (decl->isFixed) {
+                    diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': cloned from mutable runtime variable '" + protoSym->name + "'");
+                }
+                info_.runtimeCloneSource[decl.get()] = protoSym->cName;
+            }
             sym.type = protoType;
         } else if (decl->init) {
             TypePtr initT = analyzeExpr(decl->init, curFunc);
@@ -831,7 +883,7 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
             }
             sym.type = protoType;
         } else {
-            // Plain clone: `Pos p;` or `IntVec nums;`
+            // Plain clone: `Pos p;` or `IntVec nums;` or `a b;` (mutable runtime clone!)
             if (!isTopLevel && currentDynObjVars_.count(decl->name)) {
                 if (decl->isFixed) {
                     diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': variable is dynamically extended/mutated in shape at runtime");
@@ -839,12 +891,33 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
                 sym.type = Type::makeDynObject(baseObj);
                 sym.tier = Tier::Tier3_Runtime;
             } else {
+                if (!protoSym->isPrototypeOnly && !protoSym->isConst && !protoSym->isFixed) {
+                    if (decl->isFixed) {
+                        diag_.error(decl->loc, "'fixed' constraint violated for '" + decl->name + "': cloned from mutable runtime variable '" + protoSym->name + "'");
+                    }
+                    info_.runtimeCloneSource[decl.get()] = protoSym->cName;
+                }
                 sym.type = protoType;
             }
         }
         sym.isPrototypeOnly = false;
         info_.declSymbols[decl.get()] = sym;
         if (isTopLevel) info_.globalDecls.push_back(decl.get());
+        declareVar(std::move(sym));
+        return;
+    }
+
+    // Case 4b: Cloning a Tier 3 DynObject (e.g. `a b = take a;` inside conditional branch)
+    if (protoType->isDynObject()) {
+        sym.type = Type::makeDynObject(protoType->dynBaseObj);
+        sym.tier = Tier::Tier3_Runtime;
+        sym.isPrototypeOnly = false;
+        if (decl->init) {
+            analyzeExpr(decl->init, curFunc);
+        } else {
+            info_.runtimeCloneSource[decl.get()] = protoSym->cName;
+        }
+        info_.declSymbols[decl.get()] = sym;
         declareVar(std::move(sym));
         return;
     }

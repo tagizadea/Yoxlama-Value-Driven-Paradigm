@@ -83,7 +83,8 @@ private:
     // Pre-scan for dynamic mutations (Tier 2/3 promotion)
     void scanForDynamicReassignments(const std::vector<StmtPtr>& stmts,
                                      std::unordered_map<std::string, bool>& dynObjVars,
-                                     std::unordered_map<std::string, std::vector<std::string>>& dynFuncVars);
+                                     std::unordered_map<std::string, std::vector<std::string>>& dynFuncVars,
+                                     bool inBranch = false);
 
     DiagnosticEngine& diag_;
     SemaInfo info_;

@@ -102,10 +102,9 @@ const fn CalculateDamage = (int raw : 20, in Stats+ target) {
 };
 
 fixed const CalculateDamage PiercingDebugDamage = (double pierce : 0.5) {
-    mitigate: {
+    mitigate:
         base;
         finalDmg = finalDmg + (int)(target.armor * pierce);
-    }
     before finish: print(finalDmg);
 };
 
@@ -184,10 +183,11 @@ fn main = () {
 │   ├── 08_stdlib_containers.yvpl          # All stdlib generic containers via #include <std.yvpl>
 │   ├── 09_stdlib_math_and_string.yvpl     # Stdlib math functions & dynamic String
 │   ├── 10_operator_overloading.yvpl       # C++-style operator overloading (String, Vector, Map, Vec2)
-│   ├── 11_inline_c_and_asm.yvpl           # Inline c { ... } and asm("...") / asm { ... } blocks
+│   ├── 11_inline_c_and_asm.yvpl           # Inline <c> { ... } and <asm>("...") / <asm> { ... } blocks
 │   ├── 12_generic_io_and_overloads.yvpl   # Generic read(T), overloaded write/math, print(String & object)
 │   ├── 13_rbtree_map_set.yvpl             # Arena-backed Red-Black Tree Map(K, V) & Set(T) stress test
 │   ├── 14_none_and_optional_recursive.yvpl # `none` unit type, stack `int?`, recursive `Node?` & `TreeNode?`
+│   ├── 15_ambiguity_fixes.yvpl            # Ternary vs `Type?`, `<c>`/`<asm>`, runtime clone, conditional `take`, slot scopes
 │   └── errors/                            # Negative compile-time safety tests
 │       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
 │       ├── err_const_mut.yvpl             # Rejects mutating const values
@@ -197,7 +197,11 @@ fn main = () {
 │       ├── err_plus_reassign.yvpl         # Rejects whole-object reassignment of Type+ params
 │       ├── err_scalar_constraint.yvpl     # Rejects passing structural object to `scalar` param
 │       ├── err_structural_constraint.yvpl # Rejects passing scalar to `structural` param
-│       └── err_none_not_scalar.yvpl       # Rejects passing `none` to `scalar` param
+│       ├── err_none_not_scalar.yvpl       # Rejects passing `none` to `scalar` param
+│       ├── err_take_reverts_to_parent.yvpl # Rejects accessing fields removed by static `take`
+│       ├── err_self_outside_object.yvpl   # Rejects `self` outside object method context
+│       ├── err_recursive_infinite_size.yvpl # Rejects unboxed infinite-size recursive objects
+│       └── err_slot_brace_scope.yvpl      # Rejects leaking locals out of `{ ... }` inside a slot
 └── vscode_ext/                            # VS Code syntax highlighting extension for .yvpl
     ├── package.json                       # Extension manifest
     ├── language-configuration.json        # Comments, brackets & indentation rules

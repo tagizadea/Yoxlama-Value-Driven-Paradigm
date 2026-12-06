@@ -15,8 +15,6 @@ static const std::unordered_map<std::string, TokenKind> kKeywords = {
     {"after", TokenKind::KwAfter},
     {"base", TokenKind::KwBase},
     {"stmt", TokenKind::KwStmt},
-    {"c", TokenKind::KwC},
-    {"asm", TokenKind::KwAsm},
     {"return", TokenKind::KwReturn},
     {"if", TokenKind::KwIf},
     {"else", TokenKind::KwElse},
@@ -91,75 +89,6 @@ Token Lexer::lexIdentifierOrKeyword() {
     }
     auto it = kKeywords.find(text);
     if (it != kKeywords.end()) {
-        // Only treat `c` as inline-C keyword when followed by `{` (so `Counter c;` still works as a variable name!)
-        if (it->second == TokenKind::KwC) {
-            size_t look = pos_;
-            while (look < source_.size() && (source_[look] == ' ' || source_[look] == '\t' || source_[look] == '\r' || source_[look] == '\n')) ++look;
-            if (look < source_.size() && source_[look] == '{') {
-                pos_ = look + 1;
-                // Capture raw balanced `{ ... }` C code verbatim
-                std::string raw;
-                int depth = 1;
-                while (!isAtEnd() && depth > 0) {
-                    char ch = advance();
-                    if (ch == '"' || ch == '\'') {
-                        char quote = ch;
-                        raw.push_back(ch);
-                        while (!isAtEnd()) {
-                            char sc = advance();
-                            raw.push_back(sc);
-                            if (sc == '\\' && !isAtEnd()) raw.push_back(advance());
-                            else if (sc == quote) break;
-                        }
-                    } else if (ch == '{') {
-                        ++depth;
-                        raw.push_back(ch);
-                    } else if (ch == '}') {
-                        --depth;
-                        if (depth > 0) raw.push_back(ch);
-                    } else {
-                        raw.push_back(ch);
-                    }
-                }
-                if (depth != 0) diag_.error(loc, "unterminated inline 'c { ... }' block");
-                return Token{TokenKind::KwC, std::move(raw), loc};
-            }
-            return Token{TokenKind::Ident, std::move(text), loc};
-        }
-        // Treat `asm` followed by `{ ... }` as raw inline assembly block
-        if (it->second == TokenKind::KwAsm) {
-            size_t look = pos_;
-            while (look < source_.size() && (source_[look] == ' ' || source_[look] == '\t' || source_[look] == '\r' || source_[look] == '\n')) ++look;
-            if (look < source_.size() && source_[look] == '{') {
-                pos_ = look + 1;
-                std::string raw;
-                int depth = 1;
-                while (!isAtEnd() && depth > 0) {
-                    char ch = advance();
-                    if (ch == '"' || ch == '\'') {
-                        char quote = ch;
-                        raw.push_back(ch);
-                        while (!isAtEnd()) {
-                            char sc = advance();
-                            raw.push_back(sc);
-                            if (sc == '\\' && !isAtEnd()) raw.push_back(advance());
-                            else if (sc == quote) break;
-                        }
-                    } else if (ch == '{') {
-                        ++depth;
-                        raw.push_back(ch);
-                    } else if (ch == '}') {
-                        --depth;
-                        if (depth > 0) raw.push_back(ch);
-                    } else {
-                        raw.push_back(ch);
-                    }
-                }
-                if (depth != 0) diag_.error(loc, "unterminated inline 'asm { ... }' block");
-                return Token{TokenKind::KwAsm, std::move(raw), loc};
-            }
-            return Token{TokenKind::KwAsm, "", loc};
-        }
         return Token{it->second, std::move(text), loc};
     }
     return Token{TokenKind::Ident, std::move(text), loc};
@@ -339,6 +268,76 @@ std::vector<Token> Lexer::tokenize() {
                 else tokens.push_back({TokenKind::Assign, "=", loc});
                 break;
             case '<':
+                // Check for `<c> { ... }` or `<asm> { ... }` / `<asm>("...")`
+                if (peek() == 'c' && peek(1) == '>') {
+                    size_t look = pos_ + 2;
+                    while (look < source_.size() && (source_[look] == ' ' || source_[look] == '\t' || source_[look] == '\r' || source_[look] == '\n')) ++look;
+                    if (look < source_.size() && source_[look] == '{') {
+                        pos_ = look + 1;
+                        std::string raw;
+                        int depth = 1;
+                        while (!isAtEnd() && depth > 0) {
+                            char ch = advance();
+                            if (ch == '"' || ch == '\'') {
+                                char quote = ch;
+                                raw.push_back(ch);
+                                while (!isAtEnd()) {
+                                    char sc = advance();
+                                    raw.push_back(sc);
+                                    if (sc == '\\' && !isAtEnd()) raw.push_back(advance());
+                                    else if (sc == quote) break;
+                                }
+                            } else if (ch == '{') {
+                                ++depth;
+                                raw.push_back(ch);
+                            } else if (ch == '}') {
+                                --depth;
+                                if (depth > 0) raw.push_back(ch);
+                            } else {
+                                raw.push_back(ch);
+                            }
+                        }
+                        if (depth != 0) diag_.error(loc, "unterminated inline '<c> { ... }' block");
+                        tokens.push_back({TokenKind::KwC, std::move(raw), loc});
+                        break;
+                    }
+                }
+                if (peek() == 'a' && peek(1) == 's' && peek(2) == 'm' && peek(3) == '>') {
+                    advance(); advance(); advance(); advance(); // consume `asm>`
+                    size_t look = pos_;
+                    while (look < source_.size() && (source_[look] == ' ' || source_[look] == '\t' || source_[look] == '\r' || source_[look] == '\n')) ++look;
+                    if (look < source_.size() && source_[look] == '{') {
+                        pos_ = look + 1;
+                        std::string raw;
+                        int depth = 1;
+                        while (!isAtEnd() && depth > 0) {
+                            char ch = advance();
+                            if (ch == '"' || ch == '\'') {
+                                char quote = ch;
+                                raw.push_back(ch);
+                                while (!isAtEnd()) {
+                                    char sc = advance();
+                                    raw.push_back(sc);
+                                    if (sc == '\\' && !isAtEnd()) raw.push_back(advance());
+                                    else if (sc == quote) break;
+                                }
+                            } else if (ch == '{') {
+                                ++depth;
+                                raw.push_back(ch);
+                            } else if (ch == '}') {
+                                --depth;
+                                if (depth > 0) raw.push_back(ch);
+                            } else {
+                                raw.push_back(ch);
+                            }
+                        }
+                        if (depth != 0) diag_.error(loc, "unterminated inline '<asm> { ... }' block");
+                        tokens.push_back({TokenKind::KwAsm, std::move(raw), loc});
+                    } else {
+                        tokens.push_back({TokenKind::KwAsm, "", loc});
+                    }
+                    break;
+                }
                 if (peek() == '=') { advance(); tokens.push_back({TokenKind::Le, "<=", loc}); }
                 else if (peek() == '<') { advance(); tokens.push_back({TokenKind::LShift, "<<", loc}); }
                 else tokens.push_back({TokenKind::Lt, "<", loc});

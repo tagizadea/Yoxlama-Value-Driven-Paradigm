@@ -46,51 +46,51 @@ const func lcm = (int a, int b) {
     return abs((a / gcd(a, b)) * b);
 };
 
-// Floating-point math (implemented via inline `c { ... }`)
+// Floating-point math (implemented via inline `<c> { ... }`)
 const func sqrt = (double x) {
     double res = 0.0;
-    c { res = sqrt(x); }
+    <c> { res = sqrt(x); }
     return res;
 };
 
 const func pow = (double b, double e) {
     double res = 0.0;
-    c { res = pow(b, e); }
+    <c> { res = pow(b, e); }
     return res;
 };
 
 const func floor = (double x) {
     double res = 0.0;
-    c { res = floor(x); }
+    <c> { res = floor(x); }
     return res;
 };
 
 const func ceil = (double x) {
     double res = 0.0;
-    c { res = ceil(x); }
+    <c> { res = ceil(x); }
     return res;
 };
 
 const func round = (double x) {
     double res = 0.0;
-    c { res = round(x); }
+    <c> { res = round(x); }
     return res;
 };
 
 const func sin = (double x) {
     double res = 0.0;
-    c { res = sin(x); }
+    <c> { res = sin(x); }
     return res;
 };
 
 const func cos = (double x) {
     double res = 0.0;
-    c { res = cos(x); }
+    <c> { res = cos(x); }
     return res;
 };
 
 const func log = (double x) {
     double res = 0.0;
-    c { res = log(x); }
+    <c> { res = log(x); }
     return res;
 };

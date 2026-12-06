@@ -97,11 +97,14 @@ bool Parser::isDeclStart() const {
         i + 1 < tokens_.size() && tokens_[i + 1].kind == TokenKind::Ident) {
         return true;
     }
-    // Optional type declaration: `Type? name` (distinguished from ternary `a ? b : c` by no `:` after name)
+    // Optional type declaration: `Type? name` followed by `;`, `=`, or `,` (never ternary `ok ? a : b` or `ok ? f() : g()`)
     if (i + 2 < tokens_.size() && tokens_[i].kind == TokenKind::Ident &&
         tokens_[i + 1].kind == TokenKind::Question &&
         tokens_[i + 2].kind == TokenKind::Ident &&
-        (i + 3 >= tokens_.size() || tokens_[i + 3].kind != TokenKind::Colon)) {
+        i + 3 < tokens_.size() &&
+        (tokens_[i + 3].kind == TokenKind::Semicolon ||
+         tokens_[i + 3].kind == TokenKind::Assign ||
+         tokens_[i + 3].kind == TokenKind::Comma)) {
         return true;
     }
     size_t afterParen = 0;
@@ -731,13 +734,18 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
         } else {
             item.kind = PatchItem::Kind::Field;
             size_t afterParen = 0;
-            bool isOptField = check(TokenKind::Ident) && check(TokenKind::Question, 1) && check(TokenKind::Ident, 2);
+            // Issue 1 fix: distinguish `T? name` (followed by `,`, `}`, `=`, or `: none`) from ternary `ok ? a : b`!
+            bool isOptField = check(TokenKind::Ident) && check(TokenKind::Question, 1) && check(TokenKind::Ident, 2) &&
+                              (check(TokenKind::Comma, 3) || check(TokenKind::RBrace, 3) ||
+                               check(TokenKind::Assign, 3) ||
+                               (check(TokenKind::Colon, 3) && check(TokenKind::KwNone, 4)));
             bool isTypedOrMod = check(TokenKind::KwConst) || check(TokenKind::KwFixed) ||
                                 isCompositionStart(pos_, afterParen) ||
                                 isOptField ||
                                 (check(TokenKind::Ident) && check(TokenKind::Ident, 1));
+            // Issue 5 fix: in anonymous `object { ... }`, only `:` denotes a named field (so `object { x = 5 }` is an assignment expr!)
             bool isNamedOverride = check(TokenKind::Ident) &&
-                                   (check(TokenKind::Colon, 1) || check(TokenKind::Assign, 1));
+                                   (check(TokenKind::Colon, 1) || (!isAnonObject && check(TokenKind::Assign, 1)));
 
             if (isAnonObject && !isTypedOrMod && !isNamedOverride) {
                 // Positional field in temporary anonymous object: `object { a, b, c }`
@@ -871,10 +879,9 @@ std::vector<FuncSlotItem> Parser::parseFuncSlots() {
             }
             expect(TokenKind::Colon, "expected ':' after slot label");
 
-            if (check(TokenKind::LBrace)) {
-                auto blk = std::static_pointer_cast<BlockStmt>(parseBlock());
-                slot.stmts = std::move(blk->stmts);
-            } else {
+            // A slot owns every statement until the next slot label or '}'.
+            // Any '{ ... }' inside a slot is parsed as a normal BlockStmt (real lexical scope).
+            while (!isAtEnd() && !check(TokenKind::RBrace) && !isSlotLabelAt(pos_)) {
                 slot.stmts.push_back(parseStmt());
             }
             slots.push_back(std::move(slot));
