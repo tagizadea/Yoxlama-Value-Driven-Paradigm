@@ -101,7 +101,7 @@
         },
         {
           "name": "constant.language.boolean.yvpl",
-          "match": "\\b(true|false)\\b"
+          "match": "\\b(true|false|none)\\b"
         },
         {
           "name": "variable.language.self.yvpl",

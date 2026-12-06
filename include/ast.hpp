@@ -47,6 +47,7 @@ struct ParamDecl {
     PassMode mode = PassMode::In;
     std::string typeName;        // empty if untyped (e.g. `inout self`, `in T`)
     bool isStructuralPlus = false;
+    bool isOptional = false;
     std::string name;
     ExprPtr defaultValue;        // optional
 };
@@ -65,6 +66,7 @@ struct PatchItem {
     Kind kind = Kind::Field;
     bool isConst = false;
     bool isFixed = false;
+    bool isOptional = false;
     std::vector<std::string> protoNames; // empty if overriding existing field: `x: 3`
     std::string name;
     ExprPtr value;                       // optional if just cloning default
@@ -78,6 +80,7 @@ struct Expr {
         DoubleLit,
         CharLit,
         BoolLit,
+        NoneLit,
         StringLit,
         Ident,
         Unary,
@@ -122,6 +125,10 @@ struct CharLitExpr : Expr {
 struct BoolLitExpr : Expr {
     bool value;
     BoolLitExpr(SourceLoc l, bool v) : Expr(Kind::BoolLit, std::move(l)), value(v) {}
+};
+
+struct NoneLitExpr : Expr {
+    explicit NoneLitExpr(SourceLoc l) : Expr(Kind::NoneLit, std::move(l)) {}
 };
 
 struct StringLitExpr : Expr {
@@ -273,11 +280,12 @@ struct BlockStmt : Stmt {
 struct DeclStmt : Stmt {
     bool isConst = false;
     bool isFixed = false;
+    bool isOptional = false;
     std::vector<std::string> protoNames; // 1 for normal, >1 for composition `(Pos, Stats)`
     std::string name;
     ExprPtr init; // nullptr for plain clone `Prototype name;`
-    DeclStmt(SourceLoc l, bool c, bool f, std::vector<std::string> protos, std::string n, ExprPtr i)
-        : Stmt(Kind::Decl, std::move(l)), isConst(c), isFixed(f), protoNames(std::move(protos)), name(std::move(n)), init(std::move(i)) {}
+    DeclStmt(SourceLoc l, bool c, bool f, std::vector<std::string> protos, std::string n, ExprPtr i, bool opt = false)
+        : Stmt(Kind::Decl, std::move(l)), isConst(c), isFixed(f), isOptional(opt), protoNames(std::move(protos)), name(std::move(n)), init(std::move(i)) {}
 };
 
 struct DeclGroupStmt : Stmt {

@@ -97,6 +97,13 @@ bool Parser::isDeclStart() const {
         i + 1 < tokens_.size() && tokens_[i + 1].kind == TokenKind::Ident) {
         return true;
     }
+    // Optional type declaration: `Type? name` (distinguished from ternary `a ? b : c` by no `:` after name)
+    if (i + 2 < tokens_.size() && tokens_[i].kind == TokenKind::Ident &&
+        tokens_[i + 1].kind == TokenKind::Question &&
+        tokens_[i + 2].kind == TokenKind::Ident &&
+        (i + 3 >= tokens_.size() || tokens_[i + 3].kind != TokenKind::Colon)) {
+        return true;
+    }
     size_t afterParen = 0;
     if (isCompositionStart(i, afterParen)) {
         return true;
@@ -243,6 +250,7 @@ StmtPtr Parser::parseDeclStmt(bool consumeSemicolon) {
         if (match(TokenKind::KwFixed)) isFixed = true;
     }
 
+    bool isOptional = false;
     std::vector<std::string> protoNames;
     if (match(TokenKind::LParen)) {
         protoNames.push_back(expect(TokenKind::Ident, "expected prototype name in composition").text);
@@ -252,6 +260,9 @@ StmtPtr Parser::parseDeclStmt(bool consumeSemicolon) {
         expect(TokenKind::RParen, "expected ')' after prototype composition");
     } else {
         protoNames.push_back(expect(TokenKind::Ident, "expected prototype or type name").text);
+        if (match(TokenKind::Question)) {
+            isOptional = true;
+        }
     }
 
     std::string name = expect(TokenKind::Ident, "expected variable name").text;
@@ -259,7 +270,7 @@ StmtPtr Parser::parseDeclStmt(bool consumeSemicolon) {
     if (match(TokenKind::Assign)) {
         init = parseExpr();
     }
-    auto first = std::make_shared<DeclStmt>(loc, isConst, isFixed, protoNames, std::move(name), std::move(init));
+    auto first = std::make_shared<DeclStmt>(loc, isConst, isFixed, protoNames, std::move(name), std::move(init), isOptional);
 
     if (!check(TokenKind::Comma)) {
         if (consumeSemicolon) {
@@ -277,7 +288,7 @@ StmtPtr Parser::parseDeclStmt(bool consumeSemicolon) {
         if (match(TokenKind::Assign)) {
             ninit = parseExpr();
         }
-        decls.push_back(std::make_shared<DeclStmt>(nloc, isConst, isFixed, protoNames, std::move(nname), std::move(ninit)));
+        decls.push_back(std::make_shared<DeclStmt>(nloc, isConst, isFixed, protoNames, std::move(nname), std::move(ninit), isOptional));
     }
     if (consumeSemicolon) {
         expect(TokenKind::Semicolon, "expected ';' after declaration");
@@ -638,6 +649,9 @@ ExprPtr Parser::parsePrimary() {
     if (match(TokenKind::KwFalse)) {
         return std::make_shared<BoolLitExpr>(tok.loc, false);
     }
+    if (match(TokenKind::KwNone)) {
+        return std::make_shared<NoneLitExpr>(tok.loc);
+    }
     if (match(TokenKind::StringLit)) {
         return std::make_shared<StringLitExpr>(tok.loc, tok.text);
     }
@@ -717,8 +731,10 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
         } else {
             item.kind = PatchItem::Kind::Field;
             size_t afterParen = 0;
+            bool isOptField = check(TokenKind::Ident) && check(TokenKind::Question, 1) && check(TokenKind::Ident, 2);
             bool isTypedOrMod = check(TokenKind::KwConst) || check(TokenKind::KwFixed) ||
                                 isCompositionStart(pos_, afterParen) ||
+                                isOptField ||
                                 (check(TokenKind::Ident) && check(TokenKind::Ident, 1));
             bool isNamedOverride = check(TokenKind::Ident) &&
                                    (check(TokenKind::Colon, 1) || check(TokenKind::Assign, 1));
@@ -742,6 +758,11 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
                     }
                     expect(TokenKind::RParen, "expected ')'");
                     item.name = expect(TokenKind::Ident, "expected field name").text;
+                } else if (check(TokenKind::Ident) && check(TokenKind::Question, 1) && check(TokenKind::Ident, 2)) {
+                    item.protoNames.push_back(advance().text);
+                    advance(); // '?'
+                    item.isOptional = true;
+                    item.name = advance().text;
                 } else if (check(TokenKind::Ident) && check(TokenKind::Ident, 1)) {
                     item.protoNames.push_back(advance().text);
                     item.name = advance().text;
@@ -808,6 +829,10 @@ std::vector<ParamDecl> Parser::parseParamList() {
                 p.typeName = std::move(first);
                 p.isStructuralPlus = true;
                 p.name = expect(TokenKind::Ident, "expected parameter name after '+'").text;
+            } else if (match(TokenKind::Question)) {
+                p.typeName = std::move(first);
+                p.isOptional = true;
+                p.name = expect(TokenKind::Ident, "expected parameter name after '?'").text;
             } else if (check(TokenKind::Ident)) {
                 p.typeName = std::move(first);
                 p.name = advance().text;

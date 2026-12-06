@@ -49,6 +49,19 @@ Sema::Sema(DiagnosticEngine& diag) : diag_(diag) {
     addRoot("stmt", Type::Kind::RootStmt);
     addRoot("scalar", Type::Kind::ConstraintScalar);
     addRoot("structural", Type::Kind::ConstraintStructural);
+
+    // Register 3rd fundamental category: `none` (neither scalar nor structural)
+    {
+        VarSymbol nsym;
+        nsym.name = "none";
+        nsym.cName = "none";
+        nsym.type = Type::makeNone();
+        nsym.isConst = true;
+        nsym.isFixed = true;
+        nsym.isPrototypeOnly = true;
+        nsym.constVal.data = nsym.type;
+        declareVar(std::move(nsym));
+    }
 }
 
 void Sema::pushScope() {
@@ -262,37 +275,44 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
             fieldType = Type::makeObject(composed);
         } else {
             const std::string& pn = item.protoNames[0];
-            auto* sym = lookupVar(pn);
-            if (!sym || !sym->type) {
-                diag_.error(item.loc, "unknown prototype or type '" + pn + "'");
-                continue;
-            }
-            if (sym->type->kind == Type::Kind::RootFunc) {
-                if (item.value && item.value->kind == Expr::Kind::Func) {
-                    auto fn = buildFuncProto(nullptr, std::static_pointer_cast<FuncExpr>(item.value), item.name, res);
-                    fieldType = Type::makeFunc(fn);
-                } else {
-                    fieldType = sym->type;
-                }
-            } else if (sym->type->kind == Type::Kind::RootArray) {
-                if (item.value && item.value->kind == Expr::Kind::Patch) {
-                    auto ap = buildArrayProto(nullptr, std::static_pointer_cast<PatchExpr>(item.value), name + "_" + item.name, nullptr);
-                    fieldType = Type::makeArray(ap);
-                } else {
-                    fieldType = sym->type;
-                }
-            } else if (sym->type->kind == Type::Kind::RootObject) {
-                if (item.value && item.value->kind == Expr::Kind::Patch) {
-                    auto sub = applyObjectPatch(nullptr, std::static_pointer_cast<PatchExpr>(item.value), name + "_" + item.name, item.isConst);
-                    fieldType = Type::makeObject(registerObject(sub));
-                } else {
-                    fieldType = sym->type;
-                }
-            } else if (sym->type->isScalar() && item.value && item.value->kind == Expr::Kind::Patch) {
-                diag_.error(item.loc, "scalar primitive '" + pn + "' is atomic and cannot be structurally patched");
-                continue;
+            if (item.isOptional && pn == name) {
+                // Self-referential optional field: `Node? next` inside `object Node`!
+                fieldType = Type::makeOptional(Type::makeObject(res));
             } else {
-                fieldType = sym->type;
+                auto* sym = lookupVar(pn);
+                if (!sym || !sym->type) {
+                    diag_.error(item.loc, "unknown prototype or type '" + pn + "'");
+                    continue;
+                }
+                if (item.isOptional) {
+                    fieldType = Type::makeOptional(sym->type);
+                } else if (sym->type->kind == Type::Kind::RootFunc) {
+                    if (item.value && item.value->kind == Expr::Kind::Func) {
+                        auto fn = buildFuncProto(nullptr, std::static_pointer_cast<FuncExpr>(item.value), item.name, res);
+                        fieldType = Type::makeFunc(fn);
+                    } else {
+                        fieldType = sym->type;
+                    }
+                } else if (sym->type->kind == Type::Kind::RootArray) {
+                    if (item.value && item.value->kind == Expr::Kind::Patch) {
+                        auto ap = buildArrayProto(nullptr, std::static_pointer_cast<PatchExpr>(item.value), name + "_" + item.name, nullptr);
+                        fieldType = Type::makeArray(ap);
+                    } else {
+                        fieldType = sym->type;
+                    }
+                } else if (sym->type->kind == Type::Kind::RootObject) {
+                    if (item.value && item.value->kind == Expr::Kind::Patch) {
+                        auto sub = applyObjectPatch(nullptr, std::static_pointer_cast<PatchExpr>(item.value), name + "_" + item.name, item.isConst);
+                        fieldType = Type::makeObject(registerObject(sub));
+                    } else {
+                        fieldType = sym->type;
+                    }
+                } else if (sym->type->isScalar() && item.value && item.value->kind == Expr::Kind::Patch) {
+                    diag_.error(item.loc, "scalar primitive '" + pn + "' is atomic and cannot be structurally patched");
+                    continue;
+                } else {
+                    fieldType = sym->type;
+                }
             }
         }
 
@@ -424,7 +444,7 @@ FuncProtoPtr Sema::buildFuncProto(const FuncProtoPtr& base, const std::shared_pt
                 fn->isGenericMeta = true;
                 rp.type = Type::makeRoot(Type::Kind::Meta);
             } else if (fn->ownerObj && pd.typeName == fn->ownerObj->name) {
-                rp.type = Type::makeObject(fn->ownerObj);
+                rp.type = pd.isOptional ? Type::makeOptional(Type::makeObject(fn->ownerObj)) : Type::makeObject(fn->ownerObj);
             } else {
                 auto* tsym = lookupVar(pd.typeName);
                 if (!tsym || !tsym->type) {
@@ -435,7 +455,7 @@ FuncProtoPtr Sema::buildFuncProto(const FuncProtoPtr& base, const std::shared_pt
                     fn->isGenericMeta = true;
                     rp.type = tsym->type;
                 } else {
-                    rp.type = tsym->type;
+                    rp.type = pd.isOptional ? Type::makeOptional(tsym->type) : tsym->type;
                 }
             }
 
@@ -556,6 +576,23 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
         return;
     }
 
+    // Optional variable declaration: `int? x = none;`, `Node? cur = take head.next;`
+    if (decl->isOptional) {
+        TypePtr optT = Type::makeOptional(protoType);
+        sym.type = optT;
+        if (decl->init) {
+            TypePtr initT = analyzeExpr(decl->init, curFunc);
+            if (initT && !initT->isNone() && !typesExactMatch(initT, optT) && !typesExactMatch(initT, protoType)) {
+                diag_.error(decl->init->loc, "cannot initialize '" + optT->displayName() + "' from '" + initT->displayName() + "'");
+            }
+        }
+        sym.isPrototypeOnly = false;
+        info_.declSymbols[decl.get()] = sym;
+        if (isTopLevel) info_.globalDecls.push_back(decl.get());
+        declareVar(std::move(sym));
+        return;
+    }
+
     // Case 2: Root structural primitive (`object`, `array`, `func`, `stmt`)
     if (protoType->isRootStructural()) {
         // Plain alias: `const func fn;` or `const object obj;`
@@ -658,6 +695,15 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
         }
     }
 
+    if (protoType->isNone()) {
+        sym.type = Type::makeNone();
+        if (decl->init) analyzeExpr(decl->init, curFunc);
+        sym.isPrototypeOnly = false;
+        info_.declSymbols[decl.get()] = sym;
+        declareVar(std::move(sym));
+        return;
+    }
+
     // Case 3: Scalar primitive declaration (or scalar clone like `const int MaxHP = 100; MaxHP hp;`)
     if (protoType->isScalar()) {
         if (decl->init && decl->init->kind == Expr::Kind::Patch) {
@@ -667,7 +713,8 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
         sym.type = protoType;
         if (decl->init) {
             TypePtr initT = analyzeExpr(decl->init, curFunc);
-            if (initT && !initT->isScalar()) {
+            bool isOptUnwrap = (initT && initT->isOptional() && typesExactMatch(initT->optInner, protoType));
+            if (initT && !initT->isScalar() && !isOptUnwrap) {
                 diag_.error(decl->init->loc, "cannot initialize scalar '" + decl->name + "' with non-scalar type '" + initT->displayName() + "'");
             }
             EvalContext ctx;
@@ -725,7 +772,8 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
             sym.type = protoType;
         } else if (decl->init) {
             TypePtr initT = analyzeExpr(decl->init, curFunc);
-            if (initT && !typesExactMatch(initT, protoType)) {
+            bool isOptUnwrap = (initT && initT->isOptional() && typesExactMatch(initT->optInner, protoType));
+            if (initT && !typesExactMatch(initT, protoType) && !isOptUnwrap) {
                 // Check for C++-style operator= (`__op_assign`)
                 const auto* opField = baseObj->findField("__op_assign");
                 if (opField && opField->type && opField->type->isFunc() && opField->type->fn &&
@@ -903,7 +951,7 @@ void Sema::analyzeFuncBody(const FuncProtoPtr& fn) {
     }
 
     if (!fn->returnType) {
-        fn->returnType = Type::makeScalar(ScalarKind::Void);
+        fn->returnType = Type::makeNone();
     }
 
     popScope();
@@ -941,7 +989,7 @@ void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
                     curFunc->returnType = rt;
                 }
             } else if (curFunc && !curFunc->returnType) {
-                curFunc->returnType = Type::makeScalar(ScalarKind::Void);
+                curFunc->returnType = Type::makeNone();
             }
             break;
         }
@@ -1008,10 +1056,12 @@ bool Sema::typesStrictEqual(const TypePtr& a, const TypePtr& b) const {
     if (!a || !b) return false;
     if (a->kind != b->kind) return false;
     switch (a->kind) {
-        case Type::Kind::Scalar: return a->scalar == b->scalar;
-        case Type::Kind::Object: return a->obj && b->obj && a->obj->id == b->obj->id;
-        case Type::Kind::Array:  return a->arr && b->arr && typesStrictEqual(a->arr->elemType, b->arr->elemType);
-        case Type::Kind::Func:   return a->fn && b->fn && a->fn->id == b->fn->id;
+        case Type::Kind::Scalar:   return a->scalar == b->scalar;
+        case Type::Kind::None:     return true;
+        case Type::Kind::Optional: return typesStrictEqual(a->optInner, b->optInner);
+        case Type::Kind::Object:   return a->obj && b->obj && a->obj->id == b->obj->id;
+        case Type::Kind::Array:    return a->arr && b->arr && typesStrictEqual(a->arr->elemType, b->arr->elemType);
+        case Type::Kind::Func:     return a->fn && b->fn && a->fn->id == b->fn->id;
         default: return true;
     }
 }
@@ -1234,6 +1284,10 @@ bool Sema::typesExactMatch(const TypePtr& a, const TypePtr& b) const {
         case Type::Kind::Scalar:
             // Allow numeric scalar conversions (int/long/char/double/bool) like C++
             return true;
+        case Type::Kind::None:
+            return true;
+        case Type::Kind::Optional:
+            return typesExactMatch(a->optInner, b->optInner);
         case Type::Kind::Object:
             return a->obj && b->obj && a->obj->id == b->obj->id;
         case Type::Kind::Array:
@@ -1366,6 +1420,9 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
         case Expr::Kind::BoolLit:
             result = Type::makeScalar(ScalarKind::Bool);
             break;
+        case Expr::Kind::NoneLit:
+            result = Type::makeNone();
+            break;
         case Expr::Kind::StringLit:
             result = Type::makeScalar(ScalarKind::String);
             break;
@@ -1423,6 +1480,36 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                             break;
                         }
                     }
+                }
+            }
+            if (be->op == BinaryOp::Eq || be->op == BinaryOp::Neq) {
+                auto isTypeExpr = [](const ExprPtr& e) {
+                    if (!e) return false;
+                    if (e->kind == Expr::Kind::Call) {
+                        auto ce = std::static_pointer_cast<CallExpr>(e);
+                        return ce->callee->kind == Expr::Kind::Ident &&
+                               std::static_pointer_cast<IdentExpr>(ce->callee)->name == "typeof";
+                    }
+                    return false;
+                };
+                if (isTypeExpr(be->lhs) || isTypeExpr(be->rhs)) {
+                    auto matchCat = [&](const TypePtr& a, const TypePtr& b) -> bool {
+                        if (!a || !b) return false;
+                        if (typesStrictEqual(a, b)) return true;
+                        if (b->kind == Type::Kind::ConstraintScalar && a->isScalar()) return true;
+                        if (a->kind == Type::Kind::ConstraintScalar && b->isScalar()) return true;
+                        if (b->kind == Type::Kind::ConstraintStructural && a->isStructuralValue()) return true;
+                        if (a->kind == Type::Kind::ConstraintStructural && b->isStructuralValue()) return true;
+                        if (b->kind == Type::Kind::RootObject && a->isObject()) return true;
+                        if (a->kind == Type::Kind::RootObject && b->isObject()) return true;
+                        return false;
+                    };
+                    bool eq = matchCat(lt, rt);
+                    ConstVal cv;
+                    cv.data = int64_t((be->op == BinaryOp::Eq ? eq : !eq) ? 1 : 0);
+                    info_.exprConstVals[be.get()] = cv;
+                    result = Type::makeScalar(ScalarKind::Bool);
+                    break;
                 }
             }
             switch (be->op) {
@@ -1584,6 +1671,16 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 }
             }
 
+            // Check for `Optional` target assignment (`opt = none;`, `opt = val;`, `opt = otherOpt;`)
+            if (lt && lt->isOptional()) {
+                TypePtr rt = analyzeExpr(ae->value, curFunc);
+                if (rt && !rt->isNone() && !typesExactMatch(lt, rt) && !typesExactMatch(lt->optInner, rt)) {
+                    diag_.error(ae->loc, "cannot assign '" + rt->displayName() + "' to '" + lt->displayName() + "'");
+                }
+                result = lt;
+                break;
+            }
+
             // Check for object operator= / operator+= / operator-= / operator*= / operator/=
             if (lt && lt->isObject() && lt->obj) {
                 TypePtr rt = analyzeExpr(ae->value, curFunc);
@@ -1623,6 +1720,13 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                     result = fi->type;
                 } else {
                     diag_.error(me->loc, "object '" + objT->obj->name + "' has no field '" + me->member + "'");
+                    result = Type::makeScalar(ScalarKind::Int);
+                }
+            } else if (objT && objT->isOptional() && objT->optInner && objT->optInner->isObject()) {
+                if (const auto* fi = objT->optInner->obj->findField(me->member)) {
+                    result = fi->type;
+                } else {
+                    diag_.error(me->loc, "object '" + objT->optInner->obj->name + "' has no field '" + me->member + "'");
                     result = Type::makeScalar(ScalarKind::Int);
                 }
             } else if (objT && objT->isDynObject()) {
@@ -1758,8 +1862,14 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                         diag_.error(ce->args[i]->loc, "argument of type '" + at->displayName() +
                                     "' does not structurally match '" + p.type->displayName() + "+'");
                     }
+                } else if (p.type->isOptional()) {
+                    if (!at->isNone() && !typesExactMatch(at, p.type) && !typesExactMatch(at, p.type->optInner)) {
+                        diag_.error(ce->args[i]->loc, "argument type mismatch: expected '" +
+                                    p.type->displayName() + "', got '" + at->displayName() + "'");
+                    }
                 } else {
-                    if (!typesExactMatch(at, p.type)) {
+                    bool isOptUnwrap = (at->isOptional() && typesExactMatch(at->optInner, p.type));
+                    if (!typesExactMatch(at, p.type) && !isOptUnwrap) {
                         diag_.error(ce->args[i]->loc, "argument type mismatch (implicit slicing forbidden): expected '" +
                                     p.type->displayName() + "', got '" + at->displayName() + "'");
                     }
@@ -1976,6 +2086,11 @@ ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
             v.data = int64_t(std::static_pointer_cast<BoolLitExpr>(expr)->value ? 1 : 0);
             return v;
         }
+        case Expr::Kind::NoneLit: {
+            ConstVal v;
+            v.data = Type::makeNone();
+            return v;
+        }
         case Expr::Kind::StringLit: {
             ConstVal v;
             v.data = std::static_pointer_cast<StringLitExpr>(expr)->value;
@@ -2177,6 +2292,11 @@ ConstVal Sema::evalExprConst(const ExprPtr& expr, EvalContext& ctx) {
                 std::static_pointer_cast<IdentExpr>(ce->callee)->name == "typeof" &&
                 ce->args.size() == 1) {
                 const auto& arg = ce->args[0];
+                if (arg->kind == Expr::Kind::NoneLit) {
+                    ConstVal res;
+                    res.data = Type::makeNone();
+                    return res;
+                }
                 if (arg->kind == Expr::Kind::Ident) {
                     std::string vname = std::static_pointer_cast<IdentExpr>(arg)->name;
                     if (auto* tv = ctx.lookup("__typeof_" + vname)) {

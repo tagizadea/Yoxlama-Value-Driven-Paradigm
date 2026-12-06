@@ -31,6 +31,8 @@ true    false
 **Built-in Root Primitives (predefined `const` identifiers):**
 - **Scalar:** `int`, `long`, `char`, `double`, `bool`, `cstr`
 - **Structural:** `object`, `array`, `func`, `stmt`
+- **Unit / Empty:** `none` *(3rd category: neither `scalar` nor `structural`; implicit return value of functions with no `return expr;`)*
+- **Optional Owned Value:** `Type?` *(stack `{ bool has; T val; }` for scalars; owned nullable heap `T*` with RAII deep-copy & `take` move for objects / recursive types like `Node? next`)*
 - **Generic Constraints (compile-time only):** `scalar`, `structural` (plus compiler semantic `typeof(expr)`)
 
 ### 1.3 Literals
@@ -429,7 +431,7 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 | `<io.yvpl>` | Generic `write(scalar v)` (via `typeof(v)`), `println()`, pure-YVPL `print(object args)` (`print(object { "HP=", hp })`), `printObj(object o)`, generic `read(in T)`, `readInput()`, `assert(cond)` |
 | `<math.yvpl>` | `PI`, `E`, generic `scalar` `abs`, `min`, `max`, `clamp`, plus `gcd`, `lcm`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `log` |
 | `<string.yvpl>` | `String` (`pushChar`, `popChar`, `appendCstr`, `append`, `setCstr`, `at`, `set`, `size`, `empty`, `clear`, `equals`, `equalsCstr`, `findChar`, `reverse`, `println`) |
-| `<pair.yvpl>` | `Pair(A, B)`, `Optional(T)` (`set`, `reset`, `hasValue`, `get`, `valueOr`) |
+| `<pair.yvpl>` | `Pair(A, B)`, `Optional(T)` (backed by native `T?` + `none`) |
 | `<vector.yvpl>` | `Vector(T)` (`push`, `pop`, `get`, `set`, `front`, `back`, `contains`, `reserve`, `size`, `empty`, `clear`) |
 | `<stack.yvpl>` | `Stack(T)` (`push`, `pop`, `top`, `size`, `empty`, `clear`) |
 | `<queue.yvpl>` | `Queue(T)` (`push`, `pop`, `front`, `back`, `size`, `empty`, `clear`) |
@@ -437,9 +439,9 @@ YVPL supports C++-style `#include` directives with automatic include-once guards
 | `<linked_list.yvpl>` | `LinkedList(T)` (`pushFront`, `pushBack`, `popFront`, `get`, `size`, `empty`, `clear`) |
 | `<priority_queue.yvpl>` | `PriorityQueue(T)` (max-heap) & `MinPriorityQueue(T)` (min-heap) (`push`, `pop`, `top`, `size`, `empty`, `clear`) |
 | `<hash_map.yvpl>` | `HashMap(K, V)` (`put`, `get`, `has`, `remove`, `size`, `empty`, `clear`) |
-| `<map.yvpl>` | `Map(K, V)` (`put`, `get`, `has`, `remove`, `minKey`, `maxKey`, `keyAt`, `valAt`, `size`, `empty`, `clear`) |
+| `<map.yvpl>` | Red-Black Tree `Map(K, V)` ($O(\log n)$ `insert`, `erase`, `find`, `contains`, `count`, `at`, `lower_bound`, `upper_bound`, `begin`/`next`/`keyOf`/`valOf`, `operator[]`/`operator[]=`, `size`, `empty`, `clear`) |
 | `<hash_set.yvpl>` | `HashSet(T)` (`insert`, `has`, `remove`, `size`, `empty`, `clear`) |
-| `<set.yvpl>` | `Set(T)` (`insert`, `has`, `remove`, `minVal`, `maxVal`, `at`, `size`, `empty`, `clear`) |
+| `<set.yvpl>` | Red-Black Tree `Set(T)` ($O(\log n)$ `insert`, `erase`, `find`, `contains`, `count`, `lower_bound`, `upper_bound`, `begin`/`next`/`valOf`, `size`, `empty`, `clear`) |
 | `<std.yvpl>` | Umbrella header including all of the above |
 
 ---

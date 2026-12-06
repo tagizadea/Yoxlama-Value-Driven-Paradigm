@@ -13,6 +13,36 @@
 extern "C" {
 #endif
 
+// ==================== `none` Unit Type & Stack Optionals (`Scalar?`) ====================
+
+typedef struct YvplNone {
+    char _none;
+} YvplNone;
+
+#define YVPL_NONE ((YvplNone){0})
+
+typedef struct YvplOpt_i32  { bool has; int32_t val; } YvplOpt_i32;
+typedef struct YvplOpt_i64  { bool has; int64_t val; } YvplOpt_i64;
+typedef struct YvplOpt_f64  { bool has; double val; } YvplOpt_f64;
+typedef struct YvplOpt_bool { bool has; bool val; } YvplOpt_bool;
+typedef struct YvplOpt_char { bool has; char val; } YvplOpt_char;
+typedef struct YvplOpt_cstr { bool has; const char* val; } YvplOpt_cstr;
+
+static inline void* yvpl_unwrap_ptr(void* p, int line) {
+    if (!p) {
+        fprintf(stderr, "YVPL runtime panic: unwrapped 'none' value at line %d\n", line);
+        exit(1);
+    }
+    return p;
+}
+
+static inline void yvpl_unwrap_check(bool has, int line) {
+    if (!has) {
+        fprintf(stderr, "YVPL runtime panic: unwrapped 'none' optional at line %d\n", line);
+        exit(1);
+    }
+}
+
 // ==================== Tier 3: Owned Heap Array ====================
 
 typedef struct YvplArray {

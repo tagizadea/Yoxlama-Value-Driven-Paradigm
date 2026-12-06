@@ -167,9 +167,9 @@ fn main = () {
 │   ├── linked_list.yvpl                   # Generic arena-backed LinkedList(T)
 │   ├── priority_queue.yvpl                # Generic PriorityQueue(T) (max-heap) & MinPriorityQueue(T)
 │   ├── hash_map.yvpl                      # Generic open-addressing HashMap(K, V)
-│   ├── map.yvpl                           # Generic ordered Map(K, V)
+│   ├── map.yvpl                           # Generic arena-backed Red-Black Tree Map(K, V)
 │   ├── hash_set.yvpl                      # Generic open-addressing HashSet(T)
-│   └── set.yvpl                           # Generic ordered Set(T)
+│   └── set.yvpl                           # Generic arena-backed Red-Black Tree Set(T)
 ├── runtime/                               # Tiny C runtime for Tier 2/3
 │   ├── yvpl_runtime.h                     # Runtime header (YvplArray, YvplShape, YvplDynObj, I/O)
 │   └── yvpl_runtime.c                     # Owned heap arrays, Interned Shape Transition Graph & SBO
@@ -186,6 +186,8 @@ fn main = () {
 │   ├── 10_operator_overloading.yvpl       # C++-style operator overloading (String, Vector, Map, Vec2)
 │   ├── 11_inline_c_and_asm.yvpl           # Inline c { ... } and asm("...") / asm { ... } blocks
 │   ├── 12_generic_io_and_overloads.yvpl   # Generic read(T), overloaded write/math, print(String & object)
+│   ├── 13_rbtree_map_set.yvpl             # Arena-backed Red-Black Tree Map(K, V) & Set(T) stress test
+│   ├── 14_none_and_optional_recursive.yvpl # `none` unit type, stack `int?`, recursive `Node?` & `TreeNode?`
 │   └── errors/                            # Negative compile-time safety tests
 │       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
 │       ├── err_const_mut.yvpl             # Rejects mutating const values
@@ -194,7 +196,8 @@ fn main = () {
 │       ├── err_implicit_slicing.yvpl      # Rejects implicit object slicing
 │       ├── err_plus_reassign.yvpl         # Rejects whole-object reassignment of Type+ params
 │       ├── err_scalar_constraint.yvpl     # Rejects passing structural object to `scalar` param
-│       └── err_structural_constraint.yvpl # Rejects passing scalar to `structural` param
+│       ├── err_structural_constraint.yvpl # Rejects passing scalar to `structural` param
+│       └── err_none_not_scalar.yvpl       # Rejects passing `none` to `scalar` param
 └── vscode_ext/                            # VS Code syntax highlighting extension for .yvpl
     ├── package.json                       # Extension manifest
     ├── language-configuration.json        # Comments, brackets & indentation rules

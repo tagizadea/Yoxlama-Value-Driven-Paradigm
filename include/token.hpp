@@ -39,6 +39,7 @@ enum class TokenKind {
     KwContinue,
     KwTrue,
     KwFalse,
+    KwNone,
 
     // Punctuation & Delimiters
     LParen,     // (
@@ -123,6 +124,7 @@ inline const char* tokenKindName(TokenKind k) {
         case TokenKind::KwContinue: return "'continue'";
         case TokenKind::KwTrue: return "'true'";
         case TokenKind::KwFalse: return "'false'";
+        case TokenKind::KwNone: return "'none'";
         case TokenKind::LParen: return "'('";
         case TokenKind::RParen: return "')'";
         case TokenKind::LBrace: return "'{'";

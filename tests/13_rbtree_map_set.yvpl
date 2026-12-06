@@ -1,0 +1,95 @@
+// Test 13: Arena-Backed Red-Black Tree Map(K, V) & Set(T) with C++-Style API
+#include <map.yvpl>
+#include <set.yvpl>
+#include <io.yvpl>
+
+fixed const object IntMap = Map(int, int);
+fixed const object IntSet = Set(int);
+
+func main = () {
+    // 1. Red-Black Tree Map stress test (100 inserts in scrambled order, 50 erases, 30 re-inserts)
+    IntMap m;
+    assert(m.empty());
+
+    for (int i = 0; i < 100; ++i) {
+        int k = (i * 37 + 13) % 100;
+        assert(m.insert(k, k * 10));
+    }
+    assert(m.size() == 100);
+    assert(!m.insert(42, 999)); // duplicate updates value, returns false
+    assert(m.at(42) == 999);
+    m[42] = 420;
+    assert(m[42] == 420);
+    assert(m.contains(42) && m.count(42) == 1 && m.count(999) == 0);
+
+    // Verify strict sorted in-order traversal via begin() / next()
+    int expected = 0;
+    for (int it = m.begin(); it != -1; it = m.next(it)) {
+        assert(m.keyOf(it) == expected);
+        assert(m.valOf(it) == expected * 10);
+        ++expected;
+    }
+    assert(expected == 100);
+
+    // lower_bound & upper_bound
+    int lb = m.lower_bound(50);
+    int ub = m.upper_bound(50);
+    assert(m.keyOf(lb) == 50);
+    assert(m.keyOf(ub) == 51);
+
+    // Erase all even keys (50 erases exercising all RB-delete fixup cases)
+    for (int i = 0; i < 100; i = i + 2) {
+        assert(m.erase(i));
+    }
+    assert(m.size() == 50);
+    assert(!m.erase(0));
+    assert(!m.contains(50) && m.contains(51));
+    assert(m.keyOf(m.lower_bound(50)) == 51);
+
+    // Verify remaining 50 odd keys in sorted order
+    int odd = 1;
+    for (int it = m.begin(); it != -1; it = m.next(it)) {
+        assert(m.keyOf(it) == odd);
+        odd = odd + 2;
+    }
+    assert(odd == 101);
+
+    // Re-insert 30 even keys -> should recycle free-list slots without growing `used`!
+    int usedBefore = m.used;
+    for (int i = 0; i < 60; i = i + 2) {
+        assert(m.insert(i, i * 100));
+    }
+    assert(m.size() == 80);
+    assert(m.used == usedBefore);
+
+    // 2. Red-Black Tree Set stress test
+    IntSet s;
+    for (int i = 0; i < 80; ++i) {
+        int v = (i * 29 + 7) % 80;
+        assert(s.insert(v));
+    }
+    assert(s.size() == 80);
+    assert(!s.insert(10));
+    assert(s.contains(10) && s.count(10) == 1 && s.count(999) == 0);
+    assert(s.valOf(s.lower_bound(25)) == 25);
+    assert(s.valOf(s.upper_bound(25)) == 26);
+
+    for (int i = 0; i < 40; ++i) {
+        assert(s.erase(i));
+    }
+    assert(s.size() == 40);
+    assert(s.valOf(s.begin()) == 40);
+
+    int cur = 40;
+    for (int it = s.begin(); it != -1; it = s.next(it)) {
+        assert(s.valOf(it) == cur);
+        ++cur;
+    }
+    assert(cur == 80);
+
+    s.clear();
+    assert(s.empty() && s.size() == 0);
+
+    print("Test 13 (Red-Black Tree Map & Set) PASSED");
+    return 0;
+};

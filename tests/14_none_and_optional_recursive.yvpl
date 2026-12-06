@@ -1,0 +1,75 @@
+// Test 14: `none` Unit Type (3rd Category) & `Type?` Optional / Recursive Owned Values
+#include <io.yvpl>
+
+// Function with no return implicitly returns `none`
+const func doNothing = () {
+    int x = 1 + 1;
+};
+
+// Recursive Singly Linked List node using `Node?` (no raw pointers, pure value semantics + RAII!)
+object Node = {
+    int val : 0,
+    Node? next
+};
+
+// Recursive Binary Tree node using `TreeNode?`
+object TreeNode = {
+    int val : 0,
+    TreeNode? left,
+    TreeNode? right
+};
+
+const func sumTree = (in TreeNode? n) {
+    if (n == none) { return 0; }
+    return n.val + sumTree(n.left) + sumTree(n.right);
+};
+
+func main = () {
+    // 1. `none` is its own 3rd category: neither scalar nor structural
+    assert(typeof(none) == none);
+    assert(typeof(none) != scalar);
+    assert(typeof(none) != structural);
+    assert(typeof(doNothing()) == none);
+
+    // 2. Stack-allocated optional scalar (`int?`, `double?`)
+    int? found = none;
+    assert(found == none);
+    found = 42;
+    assert(found != none);
+    int unwrapped = found;
+    assert(unwrapped == 42);
+    found = none;
+    assert(found == none);
+
+    // 3. Recursive `Node?` linked list — 1-line prepend, 1-line pop, deep copy, RAII cleanup!
+    Node head = { val: 30 };
+    head = Node { val: 20, next: take head };
+    head = Node { val: 10, next: take head };
+    // List is now: 10 -> 20 -> 30
+    assert(head.val == 10);
+    assert(head.next != none && head.next.val == 20);
+    assert(head.next.next != none && head.next.next.val == 30);
+    assert(head.next.next.next == none);
+
+    // Deep copy preserves value semantics (mutating copy does not affect original!)
+    Node copy = head;
+    copy.next.val = 999;
+    assert(head.next.val == 20);
+    assert(copy.next.val == 999);
+
+    // O(1) pop front via `take`
+    head = take head.next;
+    assert(head.val == 20);
+    assert(head.next.val == 30);
+
+    // 4. Recursive `TreeNode?` binary tree
+    TreeNode root = {
+        val: 10,
+        left: TreeNode { val: 5 },
+        right: TreeNode { val: 15, left: TreeNode { val: 12 } }
+    };
+    assert(sumTree(root) == 42);
+
+    print("Test 14 (none & Type? Recursive Values) PASSED");
+    return 0;
+};

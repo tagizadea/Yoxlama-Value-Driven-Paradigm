@@ -63,6 +63,8 @@ run_pos_test("09_stdlib_math_and_string", "tests/09_stdlib_math_and_string.yvpl"
 run_pos_test("10_operator_overloading", "tests/10_operator_overloading.yvpl", false, "", 0)
 run_pos_test("11_inline_c_and_asm", "tests/11_inline_c_and_asm.yvpl", false, "", 0)
 run_pos_test("12_generic_io_and_overloads", "tests/12_generic_io_and_overloads.yvpl", true, "'42 3.5'", 0)
+run_pos_test("13_rbtree_map_set", "tests/13_rbtree_map_set.yvpl", false, "", 0)
+run_pos_test("14_none_and_optional_recursive", "tests/14_none_and_optional_recursive.yvpl", false, "", 0)
 
 print("=== Running Negative Compile-Error Tests ===", endl)
 run_err_test("err_atomic_scalar", "tests/errors/err_atomic_scalar.yvpl")
@@ -73,6 +75,7 @@ run_err_test("err_implicit_slicing", "tests/errors/err_implicit_slicing.yvpl")
 run_err_test("err_plus_reassign", "tests/errors/err_plus_reassign.yvpl")
 run_err_test("err_scalar_constraint", "tests/errors/err_scalar_constraint.yvpl")
 run_err_test("err_structural_constraint", "tests/errors/err_structural_constraint.yvpl")
+run_err_test("err_none_not_scalar", "tests/errors/err_none_not_scalar.yvpl")
 
 remove("build/tests/.rc")
 

@@ -167,6 +167,8 @@ struct FuncProto {
 struct Type {
     enum class Kind {
         Scalar,
+        None,         // 3rd fundamental category: unit/empty value (neither scalar nor structural)
+        Optional,     // `Type?`: stack { bool has; T val; } for scalars, owned heap T* for objects
         Object,
         Array,
         Func,
@@ -184,6 +186,8 @@ struct Type {
     Kind kind = Kind::Scalar;
     ScalarKind scalar = ScalarKind::Int;
     ConstVal scalarDefault; // e.g., `const int MaxHP = 100;`
+    TypePtr optInner;
+    bool optIsHeap = false;
     ObjectProtoPtr obj;
     ArrayProtoPtr arr;
     FuncProtoPtr fn;
@@ -194,6 +198,8 @@ struct Type {
     ObjectProtoPtr dynBaseObj;
 
     bool isScalar() const { return kind == Kind::Scalar; }
+    bool isNone() const { return kind == Kind::None; }
+    bool isOptional() const { return kind == Kind::Optional; }
     bool isObject() const { return kind == Kind::Object; }
     bool isArray() const { return kind == Kind::Array; }
     bool isFunc() const { return kind == Kind::Func; }
@@ -216,6 +222,20 @@ struct Type {
         t->kind = Kind::Scalar;
         t->scalar = s;
         t->scalarDefault = std::move(def);
+        return t;
+    }
+
+    static TypePtr makeNone() {
+        auto t = std::make_shared<Type>();
+        t->kind = Kind::None;
+        return t;
+    }
+
+    static TypePtr makeOptional(TypePtr inner) {
+        auto t = std::make_shared<Type>();
+        t->kind = Kind::Optional;
+        t->optIsHeap = (inner && inner->isObject());
+        t->optInner = std::move(inner);
         return t;
     }
 
@@ -274,6 +294,8 @@ struct Type {
                     case ScalarKind::Void: return "void";
                 }
                 break;
+            case Kind::None: return "none";
+            case Kind::Optional: return (optInner ? optInner->displayName() : "?") + std::string("?");
             case Kind::Object: return obj ? obj->name : "object";
             case Kind::Array: return arr ? arr->name : "array";
             case Kind::Func: return fn ? fn->name : "func";
@@ -295,9 +317,10 @@ inline bool ObjectProto::hasDynamicResources() const {
     for (const auto& f : fields) {
         if (f.isStaticMethod) continue;
         if (!f.type) continue;
+        if (f.type->isOptional() && f.type->optIsHeap) return true;
         if (f.type->isArray() && f.type->arr && !f.type->arr->hasStaticLen) return true;
         if (f.type->isDynObject()) return true;
-        if (f.type->isObject() && f.type->obj && f.type->obj->hasDynamicResources()) return true;
+        if (f.type->isObject() && f.type->obj && f.type->obj.get() != this && f.type->obj->hasDynamicResources()) return true;
     }
     return false;
 }

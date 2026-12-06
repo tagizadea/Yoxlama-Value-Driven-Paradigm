@@ -1,0 +1,7 @@
+#include <io.yvpl>
+
+func main = () {
+    // Must fail: `none` is neither scalar nor structural!
+    write(none);
+    return 0;
+};

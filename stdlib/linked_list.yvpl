@@ -1,20 +1,23 @@
 #include <io.yvpl>
 // YVPL Standard Library: Generic Arena-Backed Singly Linked List
+// O(1) pushFront, O(1) pushBack (via tail), O(1) popFront (with free-list slot recycling).
 
 const func LinkedList = (in T) {
     return object {
         array vals  : { type: T, len: 0 },
         array nexts : { type: int, len: 0 },
-        int head  : -1,
-        int len   : 0,
-        int count : 0,
-        int cap   : 0,
+        int head      : -1,
+        int tail      : -1,
+        int free_head : -1,
+        int len       : 0,
+        int used      : 0,
+        int cap       : 0,
 
         const func grow = (inout self) {
             int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
             array new_vals  = { type: T, len: next_cap };
             array new_nexts = { type: int, len: next_cap };
-            for (int i = 0; i < self.count; ++i) {
+            for (int i = 0; i < self.used; ++i) {
                 new_vals[i]  = take self.vals[i];
                 new_nexts[i] = self.nexts[i];
             }
@@ -23,30 +26,37 @@ const func LinkedList = (in T) {
             self.cap   = next_cap;
         },
 
+        const func allocSlot = (inout self) {
+            if (self.free_head != -1) {
+                int idx = self.free_head;
+                self.free_head = self.nexts[idx];
+                return idx;
+            }
+            if (self.used == self.cap) { self.grow(); }
+            int idx = self.used;
+            ++self.used;
+            return idx;
+        },
+
         const func pushFront = (inout self, T val) {
-            if (self.count == self.cap) { self.grow(); }
-            int idx = self.count;
+            int idx = self.allocSlot();
             self.vals[idx]  = take val;
             self.nexts[idx] = self.head;
             self.head = idx;
-            ++self.count;
+            if (self.tail == -1) { self.tail = idx; }
             ++self.len;
         },
 
         const func pushBack = (inout self, T val) {
-            if (self.count == self.cap) { self.grow(); }
-            int idx = self.count;
+            int idx = self.allocSlot();
             self.vals[idx]  = take val;
             self.nexts[idx] = -1;
-            ++self.count;
-            if (self.head == -1) {
+            if (self.tail == -1) {
                 self.head = idx;
+                self.tail = idx;
             } else {
-                int cur = self.head;
-                while (self.nexts[cur] != -1) {
-                    cur = self.nexts[cur];
-                }
-                self.nexts[cur] = idx;
+                self.nexts[self.tail] = idx;
+                self.tail = idx;
             }
             ++self.len;
         },
@@ -54,9 +64,13 @@ const func LinkedList = (in T) {
         const func popFront = (inout self) {
             assert(self.head != -1);
             int old_head = self.head;
+            T v = take self.vals[old_head];
             self.head = self.nexts[old_head];
+            if (self.head == -1) { self.tail = -1; }
+            self.nexts[old_head] = self.free_head;
+            self.free_head = old_head;
             --self.len;
-            return self.vals[old_head];
+            return v;
         },
 
         const func get = (in self, int pos) {
@@ -68,18 +82,15 @@ const func LinkedList = (in T) {
             return self.vals[cur];
         },
 
-        const func size = (in self) {
-            return self.len;
-        },
-
-        const func empty = (in self) {
-            return self.len == 0;
-        },
+        const func size = (in self) { return self.len; },
+        const func empty = (in self) { return self.len == 0; },
 
         const func clear = (inout self) {
             self.head = -1;
+            self.tail = -1;
+            self.free_head = -1;
             self.len = 0;
-            self.count = 0;
+            self.used = 0;
         }
     };
 };

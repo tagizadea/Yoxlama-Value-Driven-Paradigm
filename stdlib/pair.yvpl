@@ -1,5 +1,5 @@
 #include <io.yvpl>
-// YVPL Standard Library: Generic Pair & Optional
+// YVPL Standard Library: Generic Pair & Optional (backed by native `T?` + `none`)
 
 const func Pair = (in A, in B) {
     return object {
@@ -10,29 +10,32 @@ const func Pair = (in A, in B) {
 
 const func Optional = (in T) {
     return object {
-        T value : 0,
-        bool has_value : false,
+        T? value : none,
 
         const func set = (inout self, T val) {
             self.value = take val;
-            self.has_value = true;
         },
 
         const func reset = (inout self) {
-            self.has_value = false;
+            self.value = none;
         },
 
         const func hasValue = (in self) {
-            return self.has_value;
+            return self.value != none;
         },
 
         const func get = (in self) {
-            assert(self.has_value);
-            return self.value;
+            assert(self.value != none);
+            T v = self.value;
+            return v;
         },
 
         const func valueOr = (in self, T fallback) {
-            return self.has_value ? self.value : fallback;
+            if (self.value != none) {
+                T v = self.value;
+                return v;
+            }
+            return fallback;
         }
     };
 };

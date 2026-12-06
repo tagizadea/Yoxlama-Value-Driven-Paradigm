@@ -1,78 +1,388 @@
+// YVPL Standard Library: Arena-Backed Red-Black Tree Set(T)
+// O(log n) insert, erase, find, contains, lower_bound, upper_bound with C++-style methods.
+// Colors: 0 = BLACK, 1 = RED; NIL = -1; freed slots recycled via O(1) free-list.
 #include <io.yvpl>
-// YVPL Standard Library: Generic Ordered Set (sorted contiguous array + binary search)
 
 const func Set = (in T) {
     return object {
-        array data : { type: T, len: 0 },
-        int len : 0,
-        int cap : 0,
+        array keys   : { type: T, len: 0 },
+        array left   : { type: int, len: 0 },
+        array right  : { type: int, len: 0 },
+        array parent : { type: int, len: 0 },
+        array color  : { type: int, len: 0 },
+        int root      : -1,
+        int free_head : -1,
+        int len       : 0,
+        int used      : 0,
+        int cap       : 0,
 
-        const func grow = (inout self) {
-            int next_cap = (self.cap == 0) ? 4 : self.cap * 2;
-            array next = { type: T, len: next_cap };
-            for (int i = 0; i < self.len; ++i) {
-                next[i] = take self.data[i];
-            }
-            self.data = take next;
-            self.cap  = next_cap;
+        const func isRed = (in self, int u) {
+            return u != -1 && self.color[u] == 1;
         },
 
-        const func lowerBound = (in self, T val) {
-            int lo = 0;
-            int hi = self.len;
-            while (lo < hi) {
-                int mid = lo + (hi - lo) / 2;
-                if (self.data[mid] < val) {
-                    lo = mid + 1;
+        const func grow = (inout self) {
+            int nc = (self.cap == 0) ? 8 : self.cap * 2;
+            array nk = { type: T, len: nc };
+            array nl = { type: int, len: nc };
+            array nr = { type: int, len: nc };
+            array np = { type: int, len: nc };
+            array ncol = { type: int, len: nc };
+            for (int i = 0; i < self.used; ++i) {
+                nk[i]   = take self.keys[i];
+                nl[i]   = self.left[i];
+                nr[i]   = self.right[i];
+                np[i]   = self.parent[i];
+                ncol[i] = self.color[i];
+            }
+            self.keys   = take nk;
+            self.left   = take nl;
+            self.right  = take nr;
+            self.parent = take np;
+            self.color  = take ncol;
+            self.cap    = nc;
+        },
+
+        const func allocNode = (inout self, T key) {
+            int idx = -1;
+            if (self.free_head != -1) {
+                idx = self.free_head;
+                self.free_head = self.left[idx];
+            } else {
+                if (self.used == self.cap) { self.grow(); }
+                idx = self.used;
+                ++self.used;
+            }
+            self.keys[idx]   = take key;
+            self.left[idx]   = -1;
+            self.right[idx]  = -1;
+            self.parent[idx] = -1;
+            self.color[idx]  = 1;
+            return idx;
+        },
+
+        const func freeNode = (inout self, int u) {
+            self.left[u] = self.free_head;
+            self.free_head = u;
+        },
+
+        const func rotateLeft = (inout self, int x) {
+            int y = self.right[x];
+            self.right[x] = self.left[y];
+            if (self.left[y] != -1) {
+                self.parent[self.left[y]] = x;
+            }
+            self.parent[y] = self.parent[x];
+            if (self.parent[x] == -1) {
+                self.root = y;
+            } else if (x == self.left[self.parent[x]]) {
+                self.left[self.parent[x]] = y;
+            } else {
+                self.right[self.parent[x]] = y;
+            }
+            self.left[y] = x;
+            self.parent[x] = y;
+        },
+
+        const func rotateRight = (inout self, int y) {
+            int x = self.left[y];
+            self.left[y] = self.right[x];
+            if (self.right[x] != -1) {
+                self.parent[self.right[x]] = y;
+            }
+            self.parent[x] = self.parent[y];
+            if (self.parent[y] == -1) {
+                self.root = x;
+            } else if (y == self.left[self.parent[y]]) {
+                self.left[self.parent[y]] = x;
+            } else {
+                self.right[self.parent[y]] = x;
+            }
+            self.right[x] = y;
+            self.parent[y] = x;
+        },
+
+        const func insertFixup = (inout self, int z_in) {
+            int z = z_in;
+            while (self.isRed(self.parent[z])) {
+                int p = self.parent[z];
+                int g = self.parent[p];
+                if (p == self.left[g]) {
+                    int y = self.right[g];
+                    if (self.isRed(y)) {
+                        self.color[p] = 0;
+                        self.color[y] = 0;
+                        self.color[g] = 1;
+                        z = g;
+                    } else {
+                        if (z == self.right[p]) {
+                            z = p;
+                            self.rotateLeft(z);
+                            p = self.parent[z];
+                            g = self.parent[p];
+                        }
+                        self.color[p] = 0;
+                        self.color[g] = 1;
+                        self.rotateRight(g);
+                    }
                 } else {
-                    hi = mid;
+                    int y = self.left[g];
+                    if (self.isRed(y)) {
+                        self.color[p] = 0;
+                        self.color[y] = 0;
+                        self.color[g] = 1;
+                        z = g;
+                    } else {
+                        if (z == self.left[p]) {
+                            z = p;
+                            self.rotateRight(z);
+                            p = self.parent[z];
+                            g = self.parent[p];
+                        }
+                        self.color[p] = 0;
+                        self.color[g] = 1;
+                        self.rotateLeft(g);
+                    }
                 }
             }
-            return lo;
+            if (self.root != -1) {
+                self.color[self.root] = 0;
+            }
+        },
+
+        const func transplant = (inout self, int u, int v) {
+            if (self.parent[u] == -1) {
+                self.root = v;
+            } else if (u == self.left[self.parent[u]]) {
+                self.left[self.parent[u]] = v;
+            } else {
+                self.right[self.parent[u]] = v;
+            }
+            if (v != -1) {
+                self.parent[v] = self.parent[u];
+            }
+        },
+
+        const func subtreeMin = (in self, int u_in) {
+            int u = u_in;
+            while (u != -1 && self.left[u] != -1) {
+                u = self.left[u];
+            }
+            return u;
+        },
+
+        const func subtreeMax = (in self, int u_in) {
+            int u = u_in;
+            while (u != -1 && self.right[u] != -1) {
+                u = self.right[u];
+            }
+            return u;
+        },
+
+        const func eraseFixup = (inout self, int x_in, int xp_in) {
+            int x = x_in;
+            int xp = xp_in;
+            while (x != self.root && !self.isRed(x)) {
+                if (x == self.left[xp]) {
+                    int w = self.right[xp];
+                    if (self.isRed(w)) {
+                        self.color[w] = 0;
+                        self.color[xp] = 1;
+                        self.rotateLeft(xp);
+                        w = self.right[xp];
+                    }
+                    if (!self.isRed(self.left[w]) && !self.isRed(self.right[w])) {
+                        self.color[w] = 1;
+                        x = xp;
+                        xp = self.parent[x];
+                    } else {
+                        if (!self.isRed(self.right[w])) {
+                            if (self.left[w] != -1) { self.color[self.left[w]] = 0; }
+                            self.color[w] = 1;
+                            self.rotateRight(w);
+                            w = self.right[xp];
+                        }
+                        self.color[w] = self.color[xp];
+                        self.color[xp] = 0;
+                        if (self.right[w] != -1) { self.color[self.right[w]] = 0; }
+                        self.rotateLeft(xp);
+                        x = self.root;
+                    }
+                } else {
+                    int w = self.left[xp];
+                    if (self.isRed(w)) {
+                        self.color[w] = 0;
+                        self.color[xp] = 1;
+                        self.rotateRight(xp);
+                        w = self.left[xp];
+                    }
+                    if (!self.isRed(self.right[w]) && !self.isRed(self.left[w])) {
+                        self.color[w] = 1;
+                        x = xp;
+                        xp = self.parent[x];
+                    } else {
+                        if (!self.isRed(self.left[w])) {
+                            if (self.right[w] != -1) { self.color[self.right[w]] = 0; }
+                            self.color[w] = 1;
+                            self.rotateLeft(w);
+                            w = self.left[xp];
+                        }
+                        self.color[w] = self.color[xp];
+                        self.color[xp] = 0;
+                        if (self.left[w] != -1) { self.color[self.left[w]] = 0; }
+                        self.rotateRight(xp);
+                        x = self.root;
+                    }
+                }
+            }
+            if (x != -1) { self.color[x] = 0; }
+        },
+
+        // ==================== C++-Style Public API ====================
+
+        const func find = (in self, T val) {
+            int cur = self.root;
+            while (cur != -1) {
+                if (val < self.keys[cur]) {
+                    cur = self.left[cur];
+                } else if (self.keys[cur] < val) {
+                    cur = self.right[cur];
+                } else {
+                    return cur;
+                }
+            }
+            return -1;
+        },
+
+        const func contains = (in self, T val) {
+            return self.find(val) != -1;
+        },
+
+        const func count = (in self, T val) {
+            return (self.find(val) != -1) ? 1 : 0;
         },
 
         const func insert = (inout self, T val) {
-            int pos = self.lowerBound(val);
-            if (pos < self.len && self.data[pos] == val) {
-                return false;
+            int y = -1;
+            int x = self.root;
+            while (x != -1) {
+                y = x;
+                if (val < self.keys[x]) {
+                    x = self.left[x];
+                } else if (self.keys[x] < val) {
+                    x = self.right[x];
+                } else {
+                    return false;
+                }
             }
-            if (self.len == self.cap) { self.grow(); }
-            for (int i = self.len; i > pos; --i) {
-                self.data[i] = take self.data[i - 1];
+            int z = self.allocNode(take val);
+            self.parent[z] = y;
+            if (y == -1) {
+                self.root = z;
+            } else if (self.keys[z] < self.keys[y]) {
+                self.left[y] = z;
+            } else {
+                self.right[y] = z;
             }
-            self.data[pos] = take val;
             ++self.len;
+            self.insertFixup(z);
             return true;
         },
 
-        const func has = (in self, T val) {
-            int pos = self.lowerBound(val);
-            return pos < self.len && self.data[pos] == val;
-        },
+        const func erase = (inout self, T val) {
+            int z = self.find(val);
+            if (z == -1) { return false; }
 
-        const func remove = (inout self, T val) {
-            int pos = self.lowerBound(val);
-            if (pos >= self.len || self.data[pos] != val) { return false; }
-            for (int i = pos; i < self.len - 1; ++i) {
-                self.data[i] = take self.data[i + 1];
+            int y = z;
+            int y_orig_color = self.color[y];
+            int x = -1;
+            int xp = -1;
+
+            if (self.left[z] == -1) {
+                x = self.right[z];
+                xp = self.parent[z];
+                int rz = self.right[z];
+                self.transplant(z, rz);
+            } else if (self.right[z] == -1) {
+                x = self.left[z];
+                xp = self.parent[z];
+                int lz = self.left[z];
+                self.transplant(z, lz);
+            } else {
+                y = self.subtreeMin(self.right[z]);
+                y_orig_color = self.color[y];
+                x = self.right[y];
+                if (self.parent[y] == z) {
+                    xp = y;
+                } else {
+                    xp = self.parent[y];
+                    int ry = self.right[y];
+                    self.transplant(y, ry);
+                    self.right[y] = self.right[z];
+                    self.parent[self.right[y]] = y;
+                }
+                self.transplant(z, y);
+                self.left[y] = self.left[z];
+                self.parent[self.left[y]] = y;
+                self.color[y] = self.color[z];
             }
+
+            self.freeNode(z);
             --self.len;
+            if (y_orig_color == 0) {
+                self.eraseFixup(x, xp);
+            }
             return true;
         },
 
-        const func minVal = (in self) {
-            assert(self.len > 0);
-            return self.data[0];
+        const func lower_bound = (in self, T val) {
+            int cur = self.root;
+            int ans = -1;
+            while (cur != -1) {
+                if (!(self.keys[cur] < val)) {
+                    ans = cur;
+                    cur = self.left[cur];
+                } else {
+                    cur = self.right[cur];
+                }
+            }
+            return ans;
         },
 
-        const func maxVal = (in self) {
-            assert(self.len > 0);
-            return self.data[self.len - 1];
+        const func upper_bound = (in self, T val) {
+            int cur = self.root;
+            int ans = -1;
+            while (cur != -1) {
+                if (val < self.keys[cur]) {
+                    ans = cur;
+                    cur = self.left[cur];
+                } else {
+                    cur = self.right[cur];
+                }
+            }
+            return ans;
         },
 
-        const func at = (in self, int idx) {
-            assert(idx >= 0 && idx < self.len);
-            return self.data[idx];
+        const func begin = (in self) {
+            return self.subtreeMin(self.root);
+        },
+
+        const func next = (in self, int u_in) {
+            int u = u_in;
+            if (u == -1) { return -1; }
+            if (self.right[u] != -1) {
+                return self.subtreeMin(self.right[u]);
+            }
+            int p = self.parent[u];
+            while (p != -1 && u == self.right[p]) {
+                u = p;
+                p = self.parent[p];
+            }
+            return p;
+        },
+
+        const func valOf = (in self, int it) {
+            assert(it != -1);
+            return self.keys[it];
         },
 
         const func size = (in self) {
@@ -84,7 +394,33 @@ const func Set = (in T) {
         },
 
         const func clear = (inout self) {
+            self.root = -1;
+            self.free_head = -1;
             self.len = 0;
+            self.used = 0;
+        },
+
+        // Convenience & backwards-compatible aliases
+        const func has = (in self, T val) { return self.contains(val); },
+        const func remove = (inout self, T val) { return self.erase(val); },
+
+        const func minVal = (in self) {
+            int u = self.subtreeMin(self.root);
+            assert(u != -1);
+            return self.keys[u];
+        },
+
+        const func maxVal = (in self) {
+            int u = self.subtreeMax(self.root);
+            assert(u != -1);
+            return self.keys[u];
+        },
+
+        const func at = (in self, int idx) {
+            assert(idx >= 0 && idx < self.len);
+            int it = self.begin();
+            for (int i = 0; i < idx; ++i) { it = self.next(it); }
+            return self.keys[it];
         }
     };
 };
