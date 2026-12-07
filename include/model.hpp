@@ -87,8 +87,10 @@ struct FieldInfo {
     std::string name;
     TypePtr type;
     bool isConst = false;
+    AccessLevel access = AccessLevel::Public;
     bool isStaticMethod = false; // const func -> 0 bytes in struct
     bool isSelfTyped = false;    // `self?` field -> rebinds to derived prototype when cloned
+    const ObjectProto* ownerObj = nullptr; // prototype that originally declared this field
     ConstVal defaultVal;
     ExprPtr defaultExpr;
 };

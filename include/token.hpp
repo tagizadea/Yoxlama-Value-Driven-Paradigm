@@ -40,6 +40,9 @@ enum class TokenKind {
     KwTrue,
     KwFalse,
     KwNone,
+    KwPublic,
+    KwProtected,
+    KwPrivate,
 
     // Punctuation & Delimiters
     LParen,     // (
@@ -123,6 +126,9 @@ inline const char* tokenKindName(TokenKind k) {
         case TokenKind::KwReturn: return "'return'";
         case TokenKind::KwIf: return "'if'";
         case TokenKind::KwElse: return "'else'";
+        case TokenKind::KwPublic: return "'public'";
+        case TokenKind::KwProtected: return "'protected'";
+        case TokenKind::KwPrivate: return "'private'";
         case TokenKind::KwWhile: return "'while'";
         case TokenKind::KwFor: return "'for'";
         case TokenKind::KwBreak: return "'break'";

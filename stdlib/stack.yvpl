@@ -3,10 +3,12 @@
 
 const func Stack = (in T) {
     return object {
+    private:
         array data : { type: T, len: 0 },
         int len : 0,
         int cap : 0,
 
+    public:
         const func push = (inout self, T val) {
             if (self.len == self.cap) {
                 int next_cap = (self.cap == 0) ? 4 : self.cap * 2;

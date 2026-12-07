@@ -189,6 +189,7 @@ fn main = () {
 │   ├── 14_none_and_optional_recursive.yvpl # `none` unit type, stack `int?`, recursive `Node?` & `TreeNode?`
 │   ├── 15_ambiguity_fixes.yvpl            # Ternary vs `Type?`, `<c>`/`<asm>`, runtime clone, conditional `take`, slot scopes
 │   ├── 16_compound_assign_and_for_in.yvpl # Compound assignments (+=..>>=), `vec[i] +=`, runtime `for-in` & `inout`
+│   ├── 17_public_private.yvpl             # C++-style `public:` / `protected:` / `private:` encapsulation & stdlib invariants
 │   └── errors/                            # Negative compile-time safety tests
 │       ├── err_atomic_scalar.yvpl         # Rejects structural patching of scalar primitives
 │       ├── err_const_mut.yvpl             # Rejects mutating const values
@@ -203,7 +204,11 @@ fn main = () {
 │       ├── err_self_outside_object.yvpl   # Rejects `self` outside object method context
 │       ├── err_recursive_infinite_size.yvpl # Rejects unboxed infinite-size recursive objects
 │       ├── err_slot_brace_scope.yvpl      # Rejects leaking locals out of `{ ... }` inside a slot
-│       └── err_for_in_inout_const.yvpl    # Rejects `for (inout x in constArr)`
+│       ├── err_for_in_inout_const.yvpl    # Rejects `for (inout x in constArr)`
+│       ├── err_private_field_access.yvpl  # Rejects external access to `private:` fields (e.g. `String.len`)
+│       ├── err_private_method_call.yvpl   # Rejects external calls to `private:` helper methods
+│       ├── err_private_remove.yvpl        # Rejects removing `private:` fields via `-field`
+│       └── err_protected_external.yvpl    # Rejects external access to `protected:` fields
 └── vscode_ext/                            # VS Code syntax highlighting extension for .yvpl
     ├── package.json                       # Extension manifest
     ├── language-configuration.json        # Comments, brackets & indentation rules

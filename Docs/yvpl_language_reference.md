@@ -23,9 +23,10 @@ Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`.
 **Reserved Keywords:**
 ```text
 const   fixed   in      inout   take    as
+public  protected  private
 before  after   base    stmt
 if      else    while   for     break   continue  return
-true    false
+true    false   none
 ```
 
 **Built-in Root Primitives (predefined `const` identifiers):**
@@ -184,7 +185,29 @@ object Pos = {
   print(object { "val=", x = 5 }); // `:` names a field; `=` is a positional assignment expression
   ```
 
-### 5.3 Field Removal (`-field`)
+### 5.3 Field Removal (`-field`) & Access Control (`public:` / `protected:` / `private:`)
+Objects are **public by default**. Use C++-style `private:`, `protected:`, and `public:` sections inside `object { ... }` to control visibility at compile time with zero runtime overhead:
+
+```c
+const object BankAccount = {
+    int id : 1,       // public by default
+
+private:
+    int balance : 0,  // accessible only by BankAccount's own methods
+
+protected:
+    int auditCount : 0, // accessible & patchable by derived prototypes, hidden from outside callers
+
+public:
+    const func deposit = (inout self, int amt) { self.balance += amt; },
+    const func getBalance = (in self) { return self.balance; }
+};
+```
+
+- **`private:`**: Only the declaring prototype's own methods can access it. External code and derived prototypes cannot read, mutate, initialize, override, or remove (`-field`) it.
+- **`protected:`**: Hidden from external callers, but derived prototypes can read/write it in their methods and override/patch it when cloning.
+- **Reflection (`for (f in obj.fields)`)**: External reflection only visits `public` fields.
+
 ```c
 Pos Pos1D = {
     -y

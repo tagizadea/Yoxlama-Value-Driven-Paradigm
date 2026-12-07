@@ -735,10 +735,26 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
 
     int posIndex = 0;
     bool isAnonObject = (baseProtos.size() == 1 && baseProtos[0] == "object");
+    AccessLevel currentAccess = AccessLevel::Public;
 
     while (!isAtEnd() && !check(TokenKind::RBrace)) {
+        // C++-style `public:` / `protected:` / `private:` section labels
+        while (check(TokenKind::KwPublic) || check(TokenKind::KwProtected) || check(TokenKind::KwPrivate)) {
+            if (match(TokenKind::KwPrivate)) {
+                currentAccess = AccessLevel::Private;
+            } else if (match(TokenKind::KwProtected)) {
+                currentAccess = AccessLevel::Protected;
+            } else {
+                advance(); // 'public'
+                currentAccess = AccessLevel::Public;
+            }
+            expect(TokenKind::Colon, "expected ':' after access specifier");
+        }
+        if (check(TokenKind::RBrace)) break;
+
         PatchItem item;
         item.loc = peek().loc;
+        item.access = currentAccess;
 
         // Field removal `-ident` only when followed by `,` or `}` (not `-a + 1` or positional `-a` in `object { -a }`)
         if (!isAnonObject && check(TokenKind::Minus) && check(TokenKind::Ident, 1) &&
@@ -834,6 +850,9 @@ ExprPtr Parser::parsePatchExpr(std::vector<std::string> baseProtos) {
         }
 
         if (!match(TokenKind::Comma)) {
+            if (check(TokenKind::KwPublic) || check(TokenKind::KwProtected) || check(TokenKind::KwPrivate)) {
+                continue;
+            }
             break;
         }
     }

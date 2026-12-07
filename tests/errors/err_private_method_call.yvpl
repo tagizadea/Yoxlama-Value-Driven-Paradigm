@@ -1,0 +1,13 @@
+// Negative test: external code cannot call a private method
+const object Vault = {
+private:
+    int code : 42,
+    const func unlock = (in self) { return self.code; },
+public:
+    const func ping = (in self) { return 1; }
+};
+
+func main = () {
+    Vault v;
+    return v.unlock();
+};

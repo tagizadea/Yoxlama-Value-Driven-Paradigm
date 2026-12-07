@@ -14,10 +14,12 @@ const func cstrAt = (cstr s, int i) {
 };
 
 const object String = {
+private:
     array data : { type: char, len: 0 },
     int len : 0,
     int cap : 0,
 
+public:
     const func reserve = (inout self, int new_cap) {
         if (new_cap <= self.cap) { return; }
         array next = { type: char, len: new_cap };

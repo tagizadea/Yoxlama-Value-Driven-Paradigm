@@ -1,0 +1,12 @@
+// Negative test: external code cannot access a `protected:` field
+const object Base = {
+protected:
+    int internal : 7,
+public:
+    const func getInternal = (in self) { return self.internal; }
+};
+
+func main = () {
+    Base b;
+    return b.internal;
+};

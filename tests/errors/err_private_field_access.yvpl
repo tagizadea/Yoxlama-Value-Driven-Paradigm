@@ -1,0 +1,9 @@
+// Negative test: external code cannot access private fields of stdlib `String`
+#include <string.yvpl>
+
+func main = () {
+    String s;
+    s = "hello";
+    s.len = 99999;
+    return 0;
+};

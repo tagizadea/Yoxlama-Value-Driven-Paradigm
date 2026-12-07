@@ -97,7 +97,7 @@
         },
         {
           "name": "storage.modifier.yvpl",
-          "match": "\\b(const|fixed|in|inout)\\b"
+          "match": "\\b(const|fixed|in|inout|public|protected|private)\\b"
         },
         {
           "name": "constant.language.boolean.yvpl",

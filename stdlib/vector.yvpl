@@ -3,10 +3,12 @@
 
 const func Vector = (in T) {
     return object {
+    private:
         array data : { type: T, len: 0 },
         int len : 0,
         int cap : 0,
 
+    public:
         const func reserve = (inout self, int new_cap) {
             if (new_cap <= self.cap) { return; }
             array next = { type: T, len: new_cap };

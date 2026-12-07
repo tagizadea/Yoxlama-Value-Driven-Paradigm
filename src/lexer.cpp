@@ -25,6 +25,9 @@ static const std::unordered_map<std::string, TokenKind> kKeywords = {
     {"true", TokenKind::KwTrue},
     {"false", TokenKind::KwFalse},
     {"none", TokenKind::KwNone},
+    {"public", TokenKind::KwPublic},
+    {"protected", TokenKind::KwProtected},
+    {"private", TokenKind::KwPrivate},
 };
 
 Lexer::Lexer(std::string source, std::string filename, DiagnosticEngine& diag)

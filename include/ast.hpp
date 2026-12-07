@@ -65,6 +65,8 @@ struct FuncSlotItem {
     std::vector<StmtPtr> stmts;
 };
 
+enum class AccessLevel { Public, Protected, Private };
+
 struct PatchItem {
     enum class Kind { Field, Remove };
     SourceLoc loc;
@@ -72,6 +74,7 @@ struct PatchItem {
     bool isConst = false;
     bool isFixed = false;
     bool isOptional = false;
+    AccessLevel access = AccessLevel::Public;
     std::vector<std::string> protoNames; // empty if overriding existing field: `x: 3`
     std::string name;
     ExprPtr value;                       // optional if just cloning default

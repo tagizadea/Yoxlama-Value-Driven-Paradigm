@@ -1,0 +1,10 @@
+// Negative test: derived prototype cannot remove a private field from `String`
+#include <string.yvpl>
+
+String BrokenString = {
+    -data
+};
+
+func main = () {
+    return 0;
+};

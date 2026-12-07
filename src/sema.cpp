@@ -247,6 +247,29 @@ void Sema::scanForDynamicReassignments(const std::vector<StmtPtr>& stmts,
     }
 }
 
+static bool isDerivedFrom(const ObjectProto* derived, const ObjectProto* ancestor) {
+    if (!derived || !ancestor) return false;
+    if (derived == ancestor) return true;
+    for (const auto& anc : derived->ancestors) {
+        if (isDerivedFrom(anc.get(), ancestor)) return true;
+    }
+    return false;
+}
+
+static bool canAccessField(const FieldInfo& fi, const FuncProtoPtr& curFunc) {
+    if (fi.access == AccessLevel::Public) return true;
+    if (!curFunc || !curFunc->ownerObj || !fi.ownerObj) return false;
+    if (fi.access == AccessLevel::Private) {
+        return curFunc->ownerObj.get() == fi.ownerObj;
+    }
+    // AccessLevel::Protected: accessible by declaring prototype and any prototype derived from it
+    return isDerivedFrom(curFunc->ownerObj.get(), fi.ownerObj);
+}
+
+static const char* accessLabel(AccessLevel a) {
+    return (a == AccessLevel::Protected) ? "protected" : "private";
+}
+
 ObjectProtoPtr Sema::composeObjects(const std::vector<ObjectProtoPtr>& bases, const std::string& name, const SourceLoc& loc) {
     auto res = std::make_shared<ObjectProto>();
     res->name = name;
@@ -283,6 +306,12 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
 
     for (const auto& item : patch->items) {
         if (item.kind == PatchItem::Kind::Remove) {
+            if (const auto* existing = res->findField(item.name)) {
+                if (existing->access == AccessLevel::Private) {
+                    diag_.error(item.loc, "cannot remove private field '" + item.name + "'");
+                    continue;
+                }
+            }
             auto it = std::remove_if(res->fields.begin(), res->fields.end(),
                                      [&](const FieldInfo& f) { return f.name == item.name; });
             if (it == res->fields.end()) {
@@ -299,6 +328,10 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
             auto* existing = res->findFieldMut(item.name);
             if (!existing) {
                 diag_.error(item.loc, "field '" + item.name + "' does not exist in base prototype");
+                continue;
+            }
+            if (existing->access == AccessLevel::Private) {
+                diag_.error(item.loc, "cannot override private field '" + item.name + "'");
                 continue;
             }
             if (item.value) {
@@ -377,8 +410,10 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
         fi.name = item.name;
         fi.type = fieldType;
         fi.isConst = item.isConst;
+        fi.access = item.access;
         fi.isStaticMethod = (item.isConst && fieldType && fieldType->isFunc());
         fi.isSelfTyped = isSelfTypedField;
+        fi.ownerObj = res.get();
         fi.defaultExpr = item.value;
         if (fieldType && fieldType->isFunc()) {
             fi.defaultVal.data = fieldType;
@@ -390,6 +425,10 @@ ObjectProtoPtr Sema::applyObjectPatch(const ObjectProtoPtr& base, const std::sha
         }
 
         if (auto* existing = res->findFieldMut(item.name)) {
+            if (existing->access == AccessLevel::Private) {
+                diag_.error(item.loc, "cannot override private field '" + item.name + "'");
+                continue;
+            }
             *existing = std::move(fi);
         } else {
             res->fields.push_back(std::move(fi));
@@ -848,8 +887,11 @@ void Sema::analyzeDeclStmt(const std::shared_ptr<DeclStmt>& decl, FuncProtoPtr c
                 auto* fi = baseObj->findField(item.name);
                 if (!fi) {
                     diag_.error(item.loc, "unknown field '" + item.name + "' in '" + baseObj->name + "'");
-                } else if (item.value) {
-                    analyzeExpr(item.value, curFunc);
+                } else {
+                    if (!canAccessField(*fi, curFunc)) {
+                        diag_.error(item.loc, std::string("cannot initialize ") + accessLabel(fi->access) + " field '" + item.name + "' of '" + baseObj->name + "'");
+                    }
+                    if (item.value) analyzeExpr(item.value, curFunc);
                 }
             }
             if (!protoSym->isPrototypeOnly && !protoSym->isConst && !protoSym->isFixed) {
@@ -1150,6 +1192,7 @@ void Sema::analyzeStmt(const StmtPtr& stmt, FuncProtoPtr curFunc) {
                         std::vector<StmtPtr> unrolled;
                         for (const auto& field : objT->obj->fields) {
                             if (field.isStaticMethod) continue;
+                            if (!canAccessField(field, curFunc)) continue;
                             EvalContext ctx;
                             ctx.frames.emplace_back();
                             ConstVal fm;
@@ -1854,6 +1897,13 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
             if (lt && lt->isObject() && ae->value && ae->value->kind == Expr::Kind::Patch) {
                 auto pe = std::static_pointer_cast<PatchExpr>(ae->value);
                 for (const auto& item : pe->items) {
+                    if (lt->obj) {
+                        if (const auto* fi = lt->obj->findField(item.name)) {
+                            if (!canAccessField(*fi, curFunc)) {
+                                diag_.error(item.loc, std::string("cannot assign ") + accessLabel(fi->access) + " field '" + item.name + "' of '" + lt->obj->name + "'");
+                            }
+                        }
+                    }
                     if (item.value) analyzeExpr(item.value, curFunc);
                 }
                 info_.exprTypes[ae->value.get()] = lt;
@@ -1946,6 +1996,9 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
             TypePtr objT = analyzeExpr(me->object, curFunc);
             if (objT && objT->isObject()) {
                 if (const auto* fi = objT->obj->findField(me->member)) {
+                    if (!canAccessField(*fi, curFunc)) {
+                        diag_.error(me->loc, std::string("cannot access ") + accessLabel(fi->access) + " field '" + me->member + "' of '" + objT->obj->name + "'");
+                    }
                     result = fi->type;
                 } else {
                     diag_.error(me->loc, "object '" + objT->obj->name + "' has no field '" + me->member + "'");
@@ -1953,6 +2006,9 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 }
             } else if (objT && objT->isOptional() && objT->optInner && objT->optInner->isObject()) {
                 if (const auto* fi = objT->optInner->obj->findField(me->member)) {
+                    if (!canAccessField(*fi, curFunc)) {
+                        diag_.error(me->loc, std::string("cannot access ") + accessLabel(fi->access) + " field '" + me->member + "' of '" + objT->optInner->obj->name + "'");
+                    }
                     result = fi->type;
                 } else {
                     diag_.error(me->loc, "object '" + objT->optInner->obj->name + "' has no field '" + me->member + "'");
@@ -1962,6 +2018,9 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                 info_.isDynObjMember[me.get()] = true;
                 if (objT->dynBaseObj) {
                     if (const auto* fi = objT->dynBaseObj->findField(me->member)) {
+                        if (!canAccessField(*fi, curFunc)) {
+                            diag_.error(me->loc, std::string("cannot access ") + accessLabel(fi->access) + " field '" + me->member + "' of '" + objT->dynBaseObj->name + "'");
+                        }
                         result = fi->type;
                         break;
                     }
@@ -2022,6 +2081,9 @@ TypePtr Sema::analyzeExpr(const ExprPtr& expr, FuncProtoPtr curFunc) {
                         diag_.error(ce->loc, "'" + me->member + "' is not a callable method on '" + objT->obj->name + "'");
                         result = Type::makeScalar(ScalarKind::Void);
                         break;
+                    }
+                    if (!canAccessField(*fi, curFunc)) {
+                        diag_.error(ce->loc, std::string("cannot call ") + accessLabel(fi->access) + " method '" + me->member + "' of '" + objT->obj->name + "'");
                     }
                     auto methodFn = fi->type->fn;
                     analyzeFuncBody(methodFn);
@@ -2761,7 +2823,7 @@ void Sema::evalStmtConst(const StmtPtr& stmt, EvalContext& ctx) {
                     if (targetVal.isType() && targetVal.asType()->isObject()) {
                         auto obj = targetVal.asType()->obj;
                         for (const auto& field : obj->fields) {
-                            if (field.isStaticMethod) continue;
+                            if (field.isStaticMethod || field.access != AccessLevel::Public) continue;
                             ctx.frames.emplace_back();
                             ConstVal fm;
                             fm.data = FieldMetaVal{field.name, field.type};

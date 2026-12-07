@@ -1,0 +1,102 @@
+// Test 17: C++-style `public:` / `private:` sections on objects
+#include <io.yvpl>
+#include <string.yvpl>
+#include <vector.yvpl>
+
+const object BankAccount = {
+    int id : 1, // public by default
+
+private:
+    int balance : 0,
+
+    const func applyFee = (inout self, int fee) {
+        self.balance -= fee;
+    },
+
+protected:
+    int auditCount : 0,
+
+    const func recordAudit = (inout self) {
+        ++self.auditCount;
+    },
+
+public:
+    const func deposit = (inout self, int amount) {
+        if (amount > 0) {
+            self.balance += amount;
+        }
+    },
+
+    const func withdraw = (inout self, int amount) {
+        self.balance -= amount;
+        self.applyFee(1);
+    },
+
+    const func transferFrom = (inout self, inout BankAccount other, int amount) {
+        // Same-prototype methods can access `other`'s private fields (like C++)
+        other.balance -= amount;
+        self.balance += amount;
+    },
+
+    const func getBalance = (in self) {
+        return self.balance;
+    }
+};
+
+// Derived prototype inherits `BankAccount`'s private fields & public methods,
+// and CAN directly access and patch `protected:` members!
+BankAccount SavingsAccount = {
+    auditCount: 10, // overriding inherited `protected:` default is allowed in derived prototypes!
+    int rate : 5,
+    const func addInterest = (inout self) {
+        // Interacts with Base's private balance via Base's public API
+        int bonus = (self.getBalance() * self.rate) / 100;
+        self.deposit(bonus);
+        // Directly calls Base's `protected:` method & reads Base's `protected:` field
+        self.recordAudit();
+    },
+    const func getAudits = (in self) {
+        return self.auditCount;
+    }
+};
+
+func main = () {
+    BankAccount a = { id: 101 };
+    BankAccount b = { id: 102 };
+    a.deposit(100);
+    a.withdraw(20); // 100 - 20 - 1 = 79
+    assert(a.getBalance() == 79);
+
+    b.transferFrom(a, 29);
+    assert(a.getBalance() == 50);
+    assert(b.getBalance() == 29);
+
+    // Derived prototype uses inherited public & protected members seamlessly
+    SavingsAccount sav = { id: 201, rate: 10 };
+    sav.deposit(200);
+    sav.addInterest();
+    assert(sav.getBalance() == 220);
+    assert(sav.getAudits() == 11);
+
+    // Reflection `obj.fields` only exposes public fields (`id`, not private `balance` or protected `auditCount`)
+    int publicFieldCount = 0;
+    for (f in a.fields) {
+        ++publicFieldCount;
+    }
+    assert(publicFieldCount == 1);
+
+    // Stdlib containers with private internals still work cleanly
+    String s;
+    s = "Safe";
+    s += "!";
+    assert(s.size() == 5);
+
+    fixed object IntVec = Vector(int);
+    IntVec v;
+    v.push(10);
+    v.push(20);
+    assert(v.size() == 2 && v[1] == 20);
+
+    print(object { "Test 17 (public:/private: Encapsulation) PASSED" });
+    return 0;
+};
